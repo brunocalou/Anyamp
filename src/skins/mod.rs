@@ -234,10 +234,17 @@ pub fn display_name(id: &str) -> String {
     stem.replace('_', " ")
 }
 
+/// An active modern (`.wal`) skin: its definitions, decoded.
+pub struct ModernSkin {
+    pub id: String,
+    pub model: Rc<crate::wal::model::Model>,
+}
+
 #[derive(Clone, Copy)]
 struct Store {
     installed: Signal<Vec<Installed>>,
     active: Signal<Option<Rc<Skin>>>,
+    modern: Signal<Option<Rc<ModernSkin>>>,
     previews: Signal<HashMap<String, ImageSrc>>,
     busy: Signal<bool>,
 }
@@ -254,6 +261,7 @@ pub fn init() {
     let s = Store {
         installed: signal(Vec::new()),
         active: signal_with(None, SignalEquals::Never),
+        modern: signal_with(None, SignalEquals::Never),
         previews: signal_with(HashMap::new(), SignalEquals::Never),
         busy: signal(false),
     };
@@ -279,6 +287,34 @@ pub fn active() -> Option<Rc<Skin>> {
     store().active.get()
 }
 
+/// The active modern skin (tracked).
+pub fn active_modern() -> Option<Rc<ModernSkin>> {
+    store().modern.get()
+}
+
+/// The active skin's id, classic or modern (tracked).
+pub fn active_id() -> Option<String> {
+    let s = store();
+    s.modern.with(|m| m.as_ref().map(|m| m.id.clone())).or_else(|| s.active.with(|a| a.as_ref().map(|a| a.id.clone())))
+}
+
+fn is_modern(id: &str) -> bool {
+    id.to_ascii_lowercase().ends_with(".wal")
+}
+
+/// A modern skin's picture: its `screenshot`, if it ships one.
+fn modern_preview(bytes: &[u8]) -> Option<wsz::Pixels> {
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).ok()?;
+    let name = zip.file_names().find(|n| {
+        let l = n.to_ascii_lowercase();
+        l.ends_with("screenshot.png") || l.ends_with("screenshot.jpg") || l.ends_with("screenshot.bmp")
+    })?.to_owned();
+    let mut data = Vec::new();
+    std::io::Read::read_to_end(&mut zip.by_name(&name).ok()?, &mut data).ok()?;
+    let img = image::load_from_memory(&data).ok()?.to_rgba8();
+    Some(wsz::Pixels { width: img.width(), height: img.height(), data: img.into_raw().into() })
+}
+
 /// Whether a skin is being installed or loaded (tracked).
 pub fn busy() -> bool {
     store().busy.get()
@@ -296,7 +332,7 @@ pub async fn refresh() {
         .into_iter()
         .filter(|n| {
             let n = n.to_ascii_lowercase();
-            n.ends_with(".wsz") || n.ends_with(".zip")
+            n.ends_with(".wsz") || n.ends_with(".zip") || n.ends_with(".wal")
         })
         .collect();
     let s = store();
@@ -306,7 +342,9 @@ pub async fn refresh() {
             continue;
         }
         let Ok(bytes) = blobs::get("Skins", &id).await else { continue };
-        if let Some(p) = decode_off_thread(move || wsz::preview(&bytes)).await.flatten() {
+        let modern = is_modern(&id);
+        let made = decode_off_thread(move || if modern { modern_preview(&bytes) } else { wsz::preview(&bytes) }).await.flatten();
+        if let Some(p) = made {
             s.previews.update(|map| {
                 map.insert(id.clone(), src(&p));
             });
@@ -332,11 +370,22 @@ pub async fn activate(id: &str) -> Result<(), String> {
     s.busy.set(true);
     let result = async {
         let bytes = blobs::get("Skins", id).await?;
+        if is_modern(id) {
+            let model = decode_off_thread(move || crate::wal::model::Model::load(&bytes))
+                .await
+                .ok_or("decoding failed")??;
+            s.modern.set(Some(Rc::new(ModernSkin { id: id.to_owned(), model: Rc::new(model) })));
+            s.active.set(None);
+            let id = id.to_owned();
+            settings::update(|st| st.active_skin = Some(id));
+            return Ok(());
+        }
         let parsed = decode_off_thread(move || wsz::parse(&bytes))
             .await
             .ok_or("decoding failed")?
             .map_err(|e| e.to_string())?;
         s.active.set(Some(Rc::new(Skin::new(id.to_owned(), parsed))));
+        s.modern.set(None);
         let id = id.to_owned();
         settings::update(|st| st.active_skin = Some(id));
         Ok(())
@@ -368,14 +417,30 @@ fn unique_name(file_name: &str) -> String {
 /// Checks and installs a skin file, then makes it active.
 pub async fn install(file_name: String, bytes: Vec<u8>) -> Result<String, String> {
     let lower = file_name.to_ascii_lowercase();
-    if lower.ends_with(".wal") {
-        return Err(t!("skins.modern_unsupported", name = display_name(&file_name)));
+    let check = bytes.clone();
+    // A modern skin (also one named .wsz or .zip) installs as `.wal`.
+    let modern = decode_off_thread(move || crate::wal::archive::Archive::read(&check).map(|a| a.is_modern()).unwrap_or(false))
+        .await
+        .unwrap_or(false);
+    if modern || lower.ends_with(".wal") {
+        let check = bytes.clone();
+        match decode_off_thread(move || crate::wal::model::Model::load(&check).map(|_| ())).await {
+            Some(Ok(())) => {}
+            Some(Err(e)) => return Err(t!("skins.invalid", name = display_name(&file_name), reason = e)),
+            None => return Err(t!("skins.invalid", name = display_name(&file_name), reason = "")),
+        }
+        let stem = std::path::Path::new(&file_name).file_stem().and_then(|s| s.to_str()).unwrap_or("skin").to_owned();
+        let id = unique_name(&format!("{stem}.wal"));
+        blobs::put("Skins", &id, bytes).await?;
+        refresh().await;
+        activate(&id).await?;
+        return Ok(id);
     }
     let check = bytes.clone();
     match decode_off_thread(move || wsz::parse(&check).map(|_| ())).await {
         Some(Ok(())) => {}
         Some(Err(wsz::SkinError::Modern)) => {
-            return Err(t!("skins.modern_unsupported", name = display_name(&file_name)));
+            return Err(t!("skins.invalid", name = display_name(&file_name), reason = "modern skin"));
         }
         Some(Err(e)) => return Err(t!("skins.invalid", name = display_name(&file_name), reason = e.to_string())),
         None => return Err(t!("skins.invalid", name = display_name(&file_name), reason = "")),
@@ -475,7 +540,11 @@ async fn pick() -> Vec<(String, Vec<u8>)> {
 pub async fn delete(id: &str) -> Result<(), String> {
     blobs::delete("Skins", id).await?;
     let s = store();
-    if s.active.with_untracked(|a| a.as_ref().is_some_and(|a| a.id == id)) {
+    let was_modern = s.modern.with_untracked(|m| m.as_ref().is_some_and(|m| m.id == id));
+    if was_modern {
+        s.modern.set(None);
+    }
+    if was_modern || s.active.with_untracked(|a| a.as_ref().is_some_and(|a| a.id == id)) {
         s.active.set(None);
         settings::update(|st| {
             st.active_skin = None;

@@ -69,7 +69,7 @@ fn to_modern() {
 
 /// The Winamp player's close: with the app's window hidden, the app ends,
 /// as Winamp did; otherwise the modern player takes over in that window.
-fn close_player() {
+pub(crate) fn close_player() {
     if untracked(crate::windows::main_visible) {
         to_modern();
     } else {
@@ -395,6 +395,18 @@ fn player(mover: Mover, scale: Memo<f32>, focused: Signal<bool>) -> View {
 }
 
 pub fn winamp() -> impl IntoElement {
+    // A modern skin draws its own windows; a classic one, Winamp's.
+    let modern = computed(|| skins::active_modern().map(|m| Rc::as_ptr(&m) as usize));
+    dynamic(move || {
+        let _ = modern.get();
+        untracked(|| match skins::active_modern() {
+            Some(skin) => crate::pages::modern::player(skin).into_element(),
+            None => classic().into_element(),
+        })
+    })
+}
+
+fn classic() -> impl IntoElement {
     #[cfg(not(target_arch = "wasm32"))]
     {
         own_window()

@@ -17,6 +17,9 @@ mod settings;
 mod shell;
 mod skins;
 mod ui;
+// The engine keeps the whole of what skins read (some fields only scripts use).
+#[allow(dead_code)]
+mod wal;
 #[cfg(target_arch = "wasm32")]
 mod web;
 mod windows;

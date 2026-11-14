@@ -37,7 +37,7 @@ fn skin_card(entry: skins::Installed, index: usize) -> impl IntoElement {
     let id = entry.id.clone();
     let active = {
         let id = id.clone();
-        move || skins::active().is_some_and(|s| s.id == id)
+        move || skins::active_id().is_some_and(|s| s == id)
     };
     let preview_id = id.clone();
     let apply_id = id.clone();

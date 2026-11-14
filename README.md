@@ -1,6 +1,6 @@
 # Anyamp
 
-A music player for local files and any provider through plugins, with playlists, classic Winamp skins,
+A music player for local files and any provider through plugins, with playlists, classic and modern Winamp skins,
 system/light/dark themes and English / Brazilian Portuguese. Built in Rust with
 [Native Shell (NSH)](https://github.com/longbridge/nsh): native AppKit on macOS, HTML on the web.
 
@@ -24,6 +24,7 @@ nsh package --target web     # static site in .nsh/out
 | Player | `src/player/`: queue, shuffle/repeat, one session per track on the plugin's engine (audio player, embedded web player, remote device) |
 | Library & playlists | `src/library.rs`, persisted in NSH storage |
 | Winamp skins | `src/skins/`: `.wsz` parsing, sprites, install/activate/delete; files copied to `<app data>/Skins/` (web: IndexedDB) |
+| Modern skins | `src/wal/`: `.wal` XML, MAKI bytecode interpreter, object engine; drawn by `src/pages/modern.rs` |
 | UI layer | `src/ui/`: tokens, motion, icons, buttons, controls, slider, toasts |
 | Pages | `src/pages/`: home, search, library, playlist, sources, skins, settings, modern player bar, Now Playing, Winamp player |
 | i18n | `locales/en.json`, `locales/pt-BR.json` |
@@ -49,7 +50,7 @@ browser's Media Session does the same.
 
 ## Winamp skins
 
-Install `.wsz` files from Skins → *Install skin…* or by dropping them on the window. Switch players with the
+Install `.wsz` (classic) or `.wal` (modern) files from Skins → *Install skin…* or by dropping them on the window. Switch players with the
 Modern / Winamp control in the sidebar, the bolt button in the player bar, or ⌘⇧W. The skin dresses only the player.
 
 On macOS the Winamp player is a window of its own with no system frame: the skin is the frame, shaped by the skin's
@@ -70,5 +71,29 @@ The equalizer, balance and visualizer act on Anyamp's own audio engine (`src/aud
 spectrum; on the web the same chain is a Web Audio graph. Spotify (Spotify Connect) and YouTube (its embedded player)
 play outside the app, so the equalizer cannot reach them and their visualizer moves on its own.
 
-Not supported: modern skins (`.wal`, XML + MAKI scripts) are refused with a message, and a skin's custom mouse
-cursors (`.cur`) are ignored because NSH has no custom cursors.
+### Modern skins (`.wal`)
+
+Modern skins are Wasabi XML (containers, layouts, groups, layers, buttons, sliders, texts, visualizers...) driven by
+compiled MAKI scripts. Anyamp runs them itself (`src/wal/`):
+
+- `archive.rs`, `xml.rs`: the zip and its XML, includes expanded, read leniently, paths case-insensitive.
+- `model.rs`, `system.rs`: resources (bitmaps, bitmap and TrueType fonts, colors, aliases), groupdefs and XUI tags,
+  containers; under them Anyamp's own system definitions (window frames, title bars, standard buttons and sliders,
+  drawn in code), which a skin overrides by id.
+- `maki/`: the `.maki` format, values with the bytecode's conversion rules, the standard classes' interface.
+- `engine/`: the object tree (layout math, `relat`, groups and XUI instances, `sendparams`), the bytecode
+  interpreter with events, timers, target animations, and the standard methods scripts call (System, GuiObject,
+  Group, Layout, Container, Button, Slider, Text, AnimatedLayer, Timer, List, PopupMenu, Config...).
+- `src/pages/modern.rs` draws it: each shown container is a frameless, transparent window on macOS (side by side over
+  the page on the web), shaped by the skin's alpha; widgets take the pointer only on their opaque pixels.
+
+Skins' buttons, sliders (seek, volume, balance, EQ bands and preamp), texts (title, time, info), status and the
+visualizer follow the player, and their scripts hear its events. The playlist editor a skin hosts shows Anyamp's
+queue. Tested with HeadAMP, Winamp Modern, Simple Modern, Winamp Zune, Bento, Big Bento, WMP11, MMD3, Nokia, Fifi and
+Classix (`WAL_CORPUS=<folder of .wal files> cargo test wal` runs them all headless).
+
+The implementation follows behavioral specifications written from studying the format; no Winamp code is used.
+
+Not supported: color themes (gamma sets) are not applied; hosted media library, video and AVS windows are empty;
+script popup menus close at once (a script waits for the choice, the UI cannot); a skin's custom mouse cursors are
+ignored because NSH has no custom cursors.
