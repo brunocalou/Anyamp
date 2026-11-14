@@ -5,6 +5,7 @@
 mod audio;
 mod blobs;
 mod library;
+mod media_keys;
 mod model;
 mod order;
 mod pages;
@@ -36,6 +37,7 @@ pub fn App() -> impl IntoElement {
     library::init();
     plugins::init();
     player::init();
+    media_keys::init();
     skins::init();
     shell::init();
     windows::init();

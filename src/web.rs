@@ -121,6 +121,25 @@ const api = {
     return [a.el.currentTime * 1000, isFinite(d) ? d * 1000 : -1, !a.el.paused && !a.el.ended ? 1 : 0, a.ended ? 1 : 0, a.error || ''];
   },
   audioSpectrum() { const a = api.audio(); a.an.getByteFrequencyData(a.freq); return a.freq; },
+  mediaSessionInit() {
+    api._actions = [];
+    if (!('mediaSession' in navigator)) return;
+    const push = (name) => (d) => api._actions.push([name, d && d.seekTime]);
+    for (const a of ['play', 'pause', 'nexttrack', 'previoustrack', 'stop', 'seekto']) {
+      try { navigator.mediaSession.setActionHandler(a, push(a)); } catch (e) {}
+    }
+  },
+  mediaSessionTake() { const a = api._actions || []; api._actions = []; return a; },
+  mediaSessionSet(title, artist, album, duration, elapsed, state) {
+    if (!('mediaSession' in navigator)) return;
+    const s = navigator.mediaSession;
+    s.playbackState = state;
+    if (state === 'none') { s.metadata = null; return; }
+    s.metadata = new MediaMetadata({ title, artist, album });
+    if (duration > 0) {
+      try { s.setPositionState({ duration, position: Math.min(elapsed, duration), playbackRate: 1 }); } catch (e) {}
+    }
+  },
   audioWaveform() { const a = api.audio(); a.an.getByteTimeDomainData(a.time); return a.time; },
 };
 window.__anyamp = api;

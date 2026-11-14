@@ -30,6 +30,12 @@ nsh package --target web     # static site in .nsh/out
 | Theme | `theme.json` (light and dark tokens) |
 | Design | `DESIGN.md` (standards, motion inventory) |
 
+## Media keys
+
+The keyboard's play/pause, next and previous keys control Anyamp. On macOS Anyamp registers with the system's Now
+Playing (`MPRemoteCommandCenter`), which also shows the track in Control Center and lets it seek; on the web the
+browser's Media Session does the same.
+
 ## Sources
 
 - **Local files**: add songs or folders (tags and covers are read with `lofty`). On the web, files are copied into the
