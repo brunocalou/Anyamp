@@ -150,3 +150,18 @@ fn taps_toggle_rows_in_select_mode() -> Result<(), String> {
     app.wait_for("1 selected")?;
     Ok(())
 }
+
+#[test]
+fn the_queue_page_selects_and_removes() -> Result<(), String> {
+    let mut app = start_with_tracks();
+    // Playing from the library fills the queue with its three tracks.
+    app.press("label:Alpha")?;
+    app.press("label:Queue")?;
+    app.wait_for("3 tracks")?;
+    app.press("text:Select")?;
+    app.press("label:Bravo")?;
+    app.wait_for("1 selected")?;
+    app.press("text:Remove")?;
+    app.wait_for("2 tracks")?;
+    Ok(())
+}

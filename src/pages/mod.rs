@@ -6,6 +6,7 @@ pub mod modern;
 pub mod now_playing;
 pub mod player_bar;
 pub mod playlist;
+pub mod queue;
 pub mod search;
 pub mod settings;
 pub mod skins;

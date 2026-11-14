@@ -55,6 +55,10 @@ pub struct Playlist {
     pub track_ids: Vec<String>,
     #[serde(default)]
     pub created_ms: u64,
+    /// Its own copy of each track: a playlist holds tracks from any
+    /// source, whether or not they are in the library.
+    #[serde(default)]
+    pub tracks: Vec<Track>,
 }
 
 /// Video file extensions Anyamp plays.

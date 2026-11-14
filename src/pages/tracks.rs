@@ -32,6 +32,8 @@ pub enum Context {
     /// Results of a provider: tracks may not be in the library yet.
     Results,
     Playlist(String),
+    /// The play queue: its entries ([`player::queue_entries`]).
+    Queue,
 }
 
 impl Context {
@@ -45,6 +47,7 @@ impl Context {
         match self {
             Context::Library => library::reorder_tracks(new_order),
             Context::Playlist(id) => library::reorder_playlist(id, new_order),
+            Context::Queue => player::reorder_queue(new_order),
             Context::Results => {}
         }
     }
@@ -131,7 +134,7 @@ impl Selection {
 
     fn selected_tracks(&self, tracks: Memo<Vec<Track>>) -> Vec<Track> {
         let ids = self.ids.get_untracked();
-        tracks.with_untracked(|t| t.iter().filter(|t| ids.contains(&t.id)).cloned().collect())
+        tracks.with_untracked(|t| t.iter().filter(|t| ids.contains(&t.id)).cloned().map(player::entry_track).collect())
     }
 }
 
@@ -160,8 +163,16 @@ impl Drag {
 
 /// A virtualized list of `tracks`.
 pub fn track_list(tracks: Memo<Vec<Track>>, context: Context, selection: Selection) -> impl IntoElement {
+    list(tracks, context, selection, computed(|| window().width.0 > 1100.0))
+}
+
+/// The list in a narrow column (no album column).
+pub fn track_list_narrow(tracks: Memo<Vec<Track>>, context: Context, selection: Selection) -> impl IntoElement {
+    list(tracks, context, selection, computed(|| false))
+}
+
+fn list(tracks: Memo<Vec<Track>>, context: Context, selection: Selection, wide: Memo<bool>) -> impl IntoElement {
     let context = Rc::new(context);
-    let wide = computed(|| window().width.0 > 1100.0);
     let drag = Drag::new();
     view().flex_1().min_h(px(0.0))
     // The pointer, while it drags a row anywhere over the list.
@@ -246,6 +257,10 @@ fn action_bar(tracks: Memo<Vec<Track>>, context: Rc<Context>, selection: Selecti
                 Context::Results => {
                     let added = library::add_tracks(selection.selected_tracks(tracks));
                     toast::success(crate::ui::counted("select.saved", added));
+                }
+                Context::Queue => {
+                    player::remove_many(&player::entry_indices(&ids));
+                    selection.ids.set(BTreeSet::new());
                 }
             }
         }
@@ -360,13 +375,20 @@ fn row(tracks: Memo<Vec<Track>>, at: Position, context: Rc<Context>, wide: Memo<
     let track = computed(move || tracks.with(|t| t.get(at.index()).cloned()));
     let id = move || track.with(|t| t.as_ref().map(|t| t.id.clone()).unwrap_or_default());
     let field = move |f: fn(&Track) -> String| move || track.with(|t| t.as_ref().map(f).unwrap_or_default());
+    let in_queue = matches!(*context, Context::Queue);
     let current = move || {
+        if in_queue {
+            return player::index() == Some(at.index());
+        }
         let id = id();
         !id.is_empty() && player::current().map(|c| c.id) == Some(id)
     };
     let selecting = move || selection.active.get();
     let selected = move || selecting() && selection.ids.with(|ids| ids.contains(&id()));
     let play = move || {
+        if in_queue {
+            return player::play_at(untracked(|| at.index()));
+        }
         let all = tracks.get_untracked();
         player::play_list(all, untracked(|| at.index()));
     };
@@ -594,7 +616,9 @@ pub(crate) fn menu_row(label: String, which: Icon, on_select: impl Fn() + 'stati
         .child(text(label).text_size(px(13.0)).number_of_lines(1))
 }
 
-fn more_menu(track: Memo<Option<Track>>, context: Rc<Context>) -> impl IntoElement {
+fn more_menu(entry: Memo<Option<Track>>, context: Rc<Context>) -> impl IntoElement {
+    // A queue entry is its track (with its own id) for everything but the queue.
+    let track = computed(move || entry.get().map(player::entry_track));
     let with_track = move |f: fn(Track)| move || {
         if let Some(t) = track.get_untracked() {
             f(t)
@@ -667,6 +691,14 @@ fn more_menu(track: Memo<Option<Track>>, context: Rc<Context>) -> impl IntoEleme
             Context::Library => menu_row(t!("tracks.remove_from_library"), Icon::Trash, move || {
                 if let Some(t) = track.get_untracked() {
                     library::remove_track(&t.id);
+                }
+            })
+            .into_element(),
+            Context::Queue => menu_row(t!("now_playing.remove"), Icon::Trash, move || {
+                if let Some(t) = entry.get_untracked()
+                    && let Some(i) = player::entry_index(&t.id)
+                {
+                    player::remove_at(i);
                 }
             })
             .into_element(),

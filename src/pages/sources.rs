@@ -137,12 +137,17 @@ fn plugin_card(plugin: &'static dyn Plugin, index: usize) -> impl IntoElement {
                             button(t!("plugins.sign_out"), Some(Icon::LogOut), Variant::Outline, Size::Md, sign_out).into_element()
                         } else {
                             button(t!("plugins.sign_in", name = plugin.name()), Some(Icon::LogIn), Variant::Brand, Size::Md, sign_in)
-                                .disabled(move || busy.get() || plugins::status(id).values.get("client_id").is_none_or(|v| v.is_empty()))
+                                .disabled(move || {
+                                    // OAuth needs the user's app's client id; a web sign-in needs nothing.
+                                    busy.get()
+                                        || (plugin.auth() == AuthKind::OAuth
+                                            && plugins::status(id).values.get("client_id").is_none_or(|v| v.is_empty()))
+                                })
                                 .into_element()
                         }
                     })
                 }))
-                .child(when(busy, || text(t!("plugins.waiting_browser")).text_size(px(12.0)).text_color(move || tokens::muted_foreground())))
+                .child(when(busy, move || text(if plugin.auth() == AuthKind::WebLogin { t!("plugins.waiting_window", name = plugin.name()) } else { t!("plugins.waiting_browser") }).text_size(px(12.0)).text_color(move || tokens::muted_foreground())))
         }))
         .child(plugin.playback_note().map(|note| {
             view()

@@ -85,11 +85,30 @@ pub fn reorder_tracks(new_order: &[String]) {
 }
 
 /// Removes tracks from the library and every playlist.
+/// Removes tracks from the library (playlists keep their copies).
 pub fn remove_tracks(ids: &std::collections::BTreeSet<String>) {
+    keep_copies(ids.iter().map(String::as_str));
     store().tracks.update(|t| t.retain(|t| !ids.contains(&t.id)));
-    store().playlists.update(|p| p.iter_mut().for_each(|p| p.track_ids.retain(|t| !ids.contains(t))));
     save_tracks();
     save_playlists();
+}
+
+/// Makes sure every playlist holding one of `ids` has its own copy.
+fn keep_copies<'a>(ids: impl Iterator<Item = &'a str>) {
+    let ids: Vec<&str> = ids.collect();
+    let library = store().tracks.get_untracked();
+    store().playlists.update(|playlists| {
+        for p in playlists.iter_mut() {
+            for id in &ids {
+                if p.track_ids.iter().any(|t| t == id)
+                    && !p.tracks.iter().any(|t| t.id == *id)
+                    && let Some(t) = library.iter().find(|t| t.id == *id)
+                {
+                    p.tracks.push(t.clone());
+                }
+            }
+        }
+    });
 }
 
 /// Puts playlist `id` in a view's new order.
@@ -107,15 +126,16 @@ pub fn remove_from_playlist_many(id: &str, ids: &std::collections::BTreeSet<Stri
     store().playlists.update(|p| {
         if let Some(p) = p.iter_mut().find(|p| p.id == id) {
             p.track_ids.retain(|t| !ids.contains(t));
+            p.tracks.retain(|t| !ids.contains(&t.id));
         }
     });
     save_playlists();
 }
 
-/// Removes a track from the library and every playlist.
+/// Removes a track from the library (playlists keep their copies).
 pub fn remove_track(id: &str) {
+    keep_copies(std::iter::once(id));
     store().tracks.update(|t| t.retain(|t| t.id != id));
-    store().playlists.update(|p| p.iter_mut().for_each(|p| p.track_ids.retain(|t| t != id)));
     save_tracks();
     save_playlists();
 }
@@ -134,9 +154,13 @@ pub fn playlist(id: &str) -> Option<Playlist> {
 
 /// The tracks of playlist `id`, in order (tracked).
 pub fn playlist_tracks(id: &str) -> Vec<Track> {
-    let ids = playlist(id).map(|p| p.track_ids).unwrap_or_default();
+    let Some(p) = playlist(id) else { return Vec::new() };
+    // The library's (fresher) track, else the playlist's own copy.
     store().tracks.with(|tracks| {
-        ids.iter().filter_map(|id| tracks.iter().find(|t| &t.id == id).cloned()).collect()
+        p.track_ids
+            .iter()
+            .filter_map(|id| tracks.iter().find(|t| &t.id == id).or_else(|| p.tracks.iter().find(|t| &t.id == id)).cloned())
+            .collect()
     })
 }
 
@@ -150,6 +174,7 @@ pub fn create_playlist(name: &str) -> String {
             name,
             track_ids: Vec::new(),
             created_ms: nsh_core::time::unix_ms() as u64,
+            tracks: Vec::new(),
         })
     });
     save_playlists();
@@ -176,16 +201,19 @@ pub fn delete_playlist(id: &str) {
 
 /// Adds `tracks` to playlist `id` (and to the library, for tracks found at
 /// a provider); how many were added.
+/// Adds tracks from any source to playlist `id` (without adding them to
+/// the library); how many were new to it.
 pub fn add_to_playlist(id: &str, tracks: Vec<Track>) -> usize {
-    let ids: Vec<String> = tracks.iter().map(|t| t.id.clone()).collect();
-    add_tracks(tracks);
     let mut added = 0;
     store().playlists.update(|p| {
         if let Some(p) = p.iter_mut().find(|p| p.id == id) {
-            for track in ids {
-                if !p.track_ids.contains(&track) {
-                    p.track_ids.push(track);
+            for track in tracks {
+                if !p.track_ids.contains(&track.id) {
+                    p.track_ids.push(track.id.clone());
                     added += 1;
+                }
+                if !p.tracks.iter().any(|t| t.id == track.id) {
+                    p.tracks.push(track);
                 }
             }
         }
@@ -198,6 +226,7 @@ pub fn remove_from_playlist(id: &str, track: &str) {
     store().playlists.update(|p| {
         if let Some(p) = p.iter_mut().find(|p| p.id == id) {
             p.track_ids.retain(|t| t != track);
+            p.tracks.retain(|t| t.id != track);
         }
     });
     save_playlists();

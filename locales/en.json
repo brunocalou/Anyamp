@@ -16,7 +16,8 @@
     "sources": "Sources",
     "skins": "Skins",
     "settings": "Settings",
-    "video": "Video"
+    "video": "Video",
+    "queue": "Queue"
   },
   "home": {
     "morning": "Good morning",
@@ -103,7 +104,8 @@
     "sign_out": "Sign out",
     "signed_in": "Signed in",
     "signed_out": "Signed out",
-    "waiting_browser": "Finish signing in in your browser…"
+    "waiting_browser": "Finish signing in in your browser…",
+    "waiting_window": "Sign in to %{name} in the window that opened…"
   },
   "search": {
     "failed": "Search failed",
@@ -279,7 +281,7 @@
     "remove": "Remove",
     "remove_title": "Remove %{count} tracks from the library?",
     "remove_title_one": "Remove 1 track from the library?",
-    "remove_body": "They are also removed from every playlist. The files stay on your device.",
+    "remove_body": "Playlists keep them. The files stay on your device.",
     "saved": "Saved %{count} tracks",
     "saved_one": "Saved 1 track",
     "queued": "Added to the queue",
@@ -294,5 +296,13 @@
     "sign_in_title": "Sign in to %{name}",
     "cancelled": "Sign-in was cancelled.",
     "not_verified": "Could not confirm the %{name} sign-in. %{reason}"
+  },
+  "queue": {
+    "count": "%{count} tracks",
+    "count_one": "%{count} track",
+    "shuffle": "Shuffle",
+    "clear": "Clear",
+    "empty_title": "Nothing queued",
+    "empty_body": "Play something, or add tracks with “Add to queue”."
   }
 }

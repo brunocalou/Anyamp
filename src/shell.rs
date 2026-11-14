@@ -24,6 +24,7 @@ pub enum Route {
     Home,
     Search,
     Library,
+    Queue,
     Playlist(String),
     Video,
     Sources,
@@ -55,11 +56,49 @@ pub fn now_playing_open() -> bool {
     NOW_PLAYING.with(|n| n.get()).is_some_and(|s| s.get())
 }
 
-/// Opens or closes the Now Playing view.
+thread_local! {
+    /// The open Now Playing view's way out (it animates, then unmounts).
+    static NOW_PLAYING_CLOSER: std::cell::RefCell<Option<std::rc::Rc<dyn Fn()>>> = const { std::cell::RefCell::new(None) };
+    /// The player bar's cover, where the Now Playing cover flies from and to.
+    static BAR_COVER: Cell<Option<ElementRef>> = const { Cell::new(None) };
+}
+
+/// Opens or closes the Now Playing view (closing plays its way out).
 pub fn set_now_playing(open: bool) {
-    if let Some(s) = NOW_PLAYING.with(|n| n.get()) {
-        s.set(open);
+    let Some(s) = NOW_PLAYING.with(|n| n.get()) else { return };
+    if open {
+        s.set(true);
+        return;
     }
+    match NOW_PLAYING_CLOSER.with(|c| c.borrow_mut().take()) {
+        Some(close) => close(),
+        None => s.set(false),
+    }
+}
+
+/// The view's way out, while it shows.
+pub(crate) fn set_now_playing_closer(close: Option<std::rc::Rc<dyn Fn()>>) {
+    NOW_PLAYING_CLOSER.with(|c| *c.borrow_mut() = close);
+}
+
+/// Takes the view away at once (its way out has played).
+pub(crate) fn unmount_now_playing() {
+    NOW_PLAYING_CLOSER.with(|c| *c.borrow_mut() = None);
+    if let Some(s) = NOW_PLAYING.with(|n| n.get()) {
+        s.set(false);
+    }
+}
+
+/// The player bar's cover.
+pub fn bar_cover() -> ElementRef {
+    BAR_COVER.with(|c| match c.get() {
+        Some(r) => r,
+        None => {
+            let r = crate::ui::root::run(element_ref);
+            c.set(Some(r));
+            r
+        }
+    })
 }
 
 /// The sidebar's width now (0 on phones).
@@ -168,6 +207,7 @@ fn content() -> impl IntoElement {
                     Route::Home => pages::home::page().into_element(),
                     Route::Search => pages::search::page().into_element(),
                     Route::Library => pages::library::page().into_element(),
+                    Route::Queue => pages::queue::page().into_element(),
                     Route::Playlist(id) => pages::playlist::page(id).into_element(),
                     Route::Video => pages::video::page().into_element(),
                     Route::Sources => pages::sources::page().into_element(),
@@ -252,6 +292,7 @@ fn sidebar(compact: impl Fn() -> bool + Copy + 'static) -> impl IntoElement {
                     .child(nav_item(Icon::Home, || t!("nav.home"), Route::Home, compact))
                     .child(nav_item(Icon::Search, || t!("nav.search"), Route::Search, compact))
                     .child(nav_item(Icon::Library, || t!("nav.library"), Route::Library, compact))
+                    .child(nav_item(Icon::Queue, || t!("nav.queue"), Route::Queue, compact))
                     .child(nav_item(Icon::Film, || t!("nav.video"), Route::Video, compact))
                     .child(
                         view()

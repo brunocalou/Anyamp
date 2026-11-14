@@ -16,7 +16,8 @@
     "sources": "Fontes",
     "skins": "Skins",
     "settings": "Ajustes",
-    "video": "Vídeo"
+    "video": "Vídeo",
+    "queue": "Fila"
   },
   "home": {
     "morning": "Bom dia",
@@ -103,7 +104,8 @@
     "sign_out": "Sair",
     "signed_in": "Conectado",
     "signed_out": "Desconectado",
-    "waiting_browser": "Conclua o login no seu navegador…"
+    "waiting_browser": "Conclua o login no seu navegador…",
+    "waiting_window": "Entre no %{name} na janela que abriu…"
   },
   "search": {
     "failed": "A busca falhou",
@@ -279,7 +281,7 @@
     "remove": "Remover",
     "remove_title": "Remover %{count} faixas da biblioteca?",
     "remove_title_one": "Remover 1 faixa da biblioteca?",
-    "remove_body": "Elas também saem de todas as playlists. Os arquivos continuam no seu dispositivo.",
+    "remove_body": "As playlists continuam com elas. Os arquivos ficam no seu dispositivo.",
     "saved": "%{count} faixas salvas",
     "saved_one": "1 faixa salva",
     "queued": "Adicionadas à fila",
@@ -294,5 +296,13 @@
     "sign_in_title": "Entrar no %{name}",
     "cancelled": "O login foi cancelado.",
     "not_verified": "Não deu para confirmar o login no %{name}. %{reason}"
+  },
+  "queue": {
+    "count": "%{count} faixas",
+    "count_one": "%{count} faixa",
+    "shuffle": "Embaralhar",
+    "clear": "Limpar",
+    "empty_title": "Nada na fila",
+    "empty_body": "Toque algo ou adicione faixas com “Adicionar à fila”."
   }
 }

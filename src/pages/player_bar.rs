@@ -162,7 +162,11 @@ pub fn player_bar() -> impl IntoElement {
                 .hover(|s| s.bg(move || tokens::hover()))
                 .accessibility_label(t!("player.open_now_playing"))
                 .on_press(|| shell::set_now_playing(true))
-                .child(artwork(move || player::current().and_then(|t| t.artwork), 52.0, 10.0).shadow_md())
+                .child(
+                    view()
+                        .element_ref(&shell::bar_cover())
+                        .child(artwork(move || player::current().and_then(|t| t.artwork), 52.0, 10.0).shadow_md()),
+                )
                 .child(
                     view()
                         .flex_1()

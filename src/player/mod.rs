@@ -606,6 +606,64 @@ fn retain_queue(keep: impl Fn(usize, &Track) -> bool) {
     });
 }
 
+/// What separates a track's id from its copy number in [`queue_entries`].
+pub const ENTRY_MARK: char = '\u{1}';
+
+/// The queue as a list shows it (tracked): each entry's id made unique by
+/// its copy number (`id`, `id\u{1}1`, ...), as a queue may hold a track
+/// twice.
+pub fn queue_entries() -> Vec<Track> {
+    store().queue.with(|q| {
+        let mut seen: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+        q.iter()
+            .map(|t| {
+                let n = seen.entry(t.id.as_str()).or_insert(0);
+                let mut entry = t.clone();
+                if *n > 0 {
+                    entry.id = format!("{}{ENTRY_MARK}{n}", t.id);
+                }
+                *n += 1;
+                entry
+            })
+            .collect()
+    })
+}
+
+/// The track an entry of [`queue_entries`] is (its own id back).
+pub fn entry_track(mut t: Track) -> Track {
+    if let Some((id, _)) = t.id.split_once(ENTRY_MARK) {
+        t.id = id.to_owned();
+    }
+    t
+}
+
+/// Where the entries `keys` are in the queue.
+pub fn entry_indices(keys: &std::collections::BTreeSet<String>) -> std::collections::BTreeSet<usize> {
+    untracked(queue_entries).iter().enumerate().filter(|(_, t)| keys.contains(&t.id)).map(|(i, _)| i).collect()
+}
+
+/// The queue's position of entry `key`.
+pub fn entry_index(key: &str) -> Option<usize> {
+    untracked(queue_entries).iter().position(|t| t.id == key)
+}
+
+/// Puts the queue in the order of `keys` (entries of [`queue_entries`]);
+/// the current entry stays current.
+pub fn reorder_queue(keys: &[String]) {
+    let s = store();
+    let entries = untracked(queue_entries);
+    let order: Vec<usize> = keys.iter().filter_map(|k| entries.iter().position(|t| &t.id == k)).collect();
+    if order.len() != entries.len() {
+        return;
+    }
+    let tracks: Vec<Track> = s.queue.with_untracked(|q| order.iter().map(|&i| q[i].clone()).collect());
+    let index = s.index.get_untracked().and_then(|cur| order.iter().position(|&i| i == cur));
+    batch(|| {
+        s.queue.set(tracks);
+        s.index.set(index);
+    });
+}
+
 /// Empties the queue and stops.
 pub fn clear_queue() {
     retain_queue(|_, _| false);

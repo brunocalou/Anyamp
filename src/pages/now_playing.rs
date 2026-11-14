@@ -1,12 +1,13 @@
 //! Now Playing: the current track large, over its own cover blurred, with
 //! the transport and the queue. Rises over the app; Escape closes it.
 
-use nsh_base::button as base_button;
 use nsh_core::prelude::*;
 
-use super::player_bar::{progress_row, transport, volume_row};
+use super::{
+    player_bar::{progress_row, transport, volume_row},
+    tracks::{Context, Selection, select_button, track_list_narrow},
+};
 use crate::{
-    model::format_time,
     player, shell,
     ui::{
         button::{Size, Variant, icon_button},
@@ -55,9 +56,75 @@ fn timing(ms: f32) -> Timing {
     t
 }
 
+/// The cover's size in the view.
+const COVER: f32 = 320.0;
+
+/// Where the bar's cover is relative to the view's: (dx, dy, scale), or
+/// `None` when either is not laid out.
+async fn hero_offset(big: ElementRef) -> Option<(f32, f32, f32)> {
+    let bar = shell::bar_cover().measure().await?;
+    let big = big.measure().await?;
+    let (bw, bh) = (bar.frame.size.width.0, bar.frame.size.height.0);
+    let (w, h) = (big.frame.size.width.0, big.frame.size.height.0);
+    if bw <= 0.0 || w <= 0.0 {
+        return None;
+    }
+    let dx = (bar.page.x.0 + bw / 2.0) - (big.page.x.0 + w / 2.0);
+    let dy = (bar.page.y.0 + bh / 2.0) - (big.page.y.0 + h / 2.0);
+    Some((dx, dy, (bw / w).min(bh / h.max(1.0))))
+}
+
+fn hero_spring() -> Spring {
+    Spring::new(420.0).damping_ratio(0.86)
+}
+
 pub fn now_playing() -> impl IntoElement {
     let close = || shell::set_now_playing(false);
     on_key("escape", move |_| close());
+    // Everything but the cover fades in and out; the cover flies from the
+    // player bar's and back (a hero).
+    let sheet = animated_value(0.0);
+    let hero_x = animated_value(0.0);
+    let hero_y = animated_value(0.0);
+    let hero_scale = animated_value(1.0);
+    let hero_shown = animated_value(0.0);
+    let big = element_ref();
+    let calm = reduce_motion();
+    spawn(async move {
+        let offset = if calm { None } else { hero_offset(big).await };
+        if let Some((dx, dy, scale)) = offset {
+            hero_x.set(dx);
+            hero_y.set(dy);
+            hero_scale.set(scale);
+            hero_shown.set(1.0);
+            let _ = hero_x.spring(0.0, hero_spring());
+            let _ = hero_y.spring(0.0, hero_spring());
+            let _ = hero_scale.spring(1.0, hero_spring());
+        } else {
+            let _ = hero_shown.timing(1.0, motion::SLOW, motion::settle());
+        }
+    });
+    let _ = sheet.timing(1.0, motion::SLOW, motion::settle());
+    let closing = stored(false);
+    shell::set_now_playing_closer(Some(std::rc::Rc::new(move || {
+        if closing.replace(true) {
+            return;
+        }
+        crate::ui::root::spawn_task(async move {
+            let offset = if calm { None } else { hero_offset(big).await };
+            let fade = sheet.timing(0.0, motion::BASE, motion::settle());
+            if let Some((dx, dy, scale)) = offset {
+                let _ = hero_x.spring(dx, hero_spring());
+                let _ = hero_y.spring(dy, hero_spring());
+                let _ = hero_scale.spring(scale, hero_spring()).await;
+            } else {
+                let _ = hero_shown.timing(0.0, motion::BASE, motion::settle());
+                let _ = fade.await;
+            }
+            shell::unmount_now_playing();
+        });
+    })));
+    cleanup(|| shell::set_now_playing_closer(None));
     let cover = move || player::current().and_then(|t| t.artwork);
     let wide = computed(|| window().width.0 > 900.0);
     // The cover breathes while the music plays.
@@ -77,9 +144,8 @@ pub fn now_playing() -> impl IntoElement {
     view()
         .absolute()
         .inset_0()
-        .bg(move || tokens::background())
         .overflow_hidden()
-        .bind_motion(&motion::entering(motion::rise(40.0, motion::SLOW, 0.0)))
+        .child(view().absolute().inset_0().bg(move || tokens::background()).bind_opacity(&sheet))
         .child(
             // The cover, blurred, as the backdrop.
             when(move || cover().is_some(), move || {
@@ -88,13 +154,14 @@ pub fn now_playing() -> impl IntoElement {
                     .inset_0()
                     .object_fit(ResizeMode::Cover)
                     .blur_radius(px(60.0))
-                    .opacity(0.45)
+                    .bind_opacity(&sheet.mul(0.45))
             }),
         )
         .child(
             view()
                 .absolute()
                 .inset_0()
+                .bind_opacity(&sheet)
                 .bg_linear_to_b()
                 .gradient_from(move || tokens::background().opacity(0.3))
                 .gradient_to(move || tokens::background()),
@@ -108,6 +175,7 @@ pub fn now_playing() -> impl IntoElement {
                 .pt_safe_area_plus(px(14.0))
                 .h(px(64.0))
                 .window_drag(true)
+                .bind_opacity(&sheet)
                 .child(
                     text(t!("now_playing.title"))
                         .text_size(px(12.0))
@@ -132,19 +200,30 @@ pub fn now_playing() -> impl IntoElement {
                         .justify_center()
                         .gap_6()
                         .child(
-                            view()
-                                .bind_scale(&breathe)
-                                .shadow_xl()
-                                .shadow_color(tokens::glow().opacity(0.5))
-                                .rounded(px(24.0))
-                                .bind_motion(&motion::entering(motion::grow(0.9, motion::SLOWER, 80.0)))
-                                .child(artwork(cover, 320.0, 24.0)),
+                            // Where the cover lands (measured, never moved)...
+                            view().element_ref(&big).size(px(COVER)).child(
+                                // ...and the cover, flying in from the bar.
+                                view()
+                                    .bind_translate_x(&hero_x)
+                                    .bind_translate_y(&hero_y)
+                                    .bind_scale(&hero_scale)
+                                    .bind_opacity(&hero_shown)
+                                    .child(
+                                        view()
+                                            .bind_scale(&breathe)
+                                            .shadow_xl()
+                                            .shadow_color(tokens::glow().opacity(0.5))
+                                            .rounded(px(24.0))
+                                            .child(artwork(cover, COVER, 24.0)),
+                                    ),
+                            ),
                         )
                         .child(
                             view()
                                 .items_center()
                                 .gap(px(6.0))
                                 .max_w(px(520.0))
+                                .bind_opacity(&sheet)
                                 .bind_motion(&motion::entering(motion::rise(10.0, motion::SLOW, 160.0)))
                                 .child(
                                     text(move || player::current().map(|t| t.title).unwrap_or_else(|| t!("player.nothing")))
@@ -165,18 +244,21 @@ pub fn now_playing() -> impl IntoElement {
                                     .text_color(move || tokens::muted_foreground()),
                                 ),
                         )
-                        .child(view().w_full().max_w(px(520.0)).child(progress_row()))
-                        .child(transport(60.0))
-                        .child(volume_row(220.0)),
+                        .child(view().w_full().max_w(px(520.0)).bind_opacity(&sheet).child(progress_row()))
+                        .child(view().bind_opacity(&sheet).child(transport(60.0)))
+                        .child(view().bind_opacity(&sheet).child(volume_row(220.0))),
                 )
-                .child(when(move || wide.get(), queue)),
+                .child(when(move || wide.get(), move || view().flex_row().bind_opacity(&sheet).child(queue()))),
         )
 }
 
-/// The queue, with the current track marked.
+/// The queue: the shared list, so its tracks can be selected and acted
+/// on (play, add to a playlist, move, remove) and dragged into order.
 fn queue() -> impl IntoElement {
+    let tracks = super::queue::entries();
+    let selection = Selection::new(tracks);
     view()
-        .w(px(340.0))
+        .w(px(440.0))
         .my_6()
         .rounded(move || tokens::radius_xl())
         .bg(move || tokens::card().opacity(0.7))
@@ -185,63 +267,22 @@ fn queue() -> impl IntoElement {
         .overflow_hidden()
         .bind_motion(&motion::entering(motion::slide_x(24.0, motion::SLOW, 120.0)))
         .child(
-            text(t!("now_playing.queue"))
-                .text_size(px(15.0))
-                .font_weight(FontWeight::SEMIBOLD)
+            view()
+                .flex_row()
+                .items_center()
+                .justify_between()
                 .px_5()
-                .pt_5()
-                .pb_2(),
+                .pt_4()
+                .pb_2()
+                .child(text(t!("now_playing.queue")).text_size(px(15.0)).font_weight(FontWeight::SEMIBOLD))
+                .child(select_button(selection)),
         )
-        .child(
-            virtual_list(player::queue_len, |at| {
-                let track = computed(move || player::queue_at(at.index()));
-                let current = move || player::index() == Some(at.index());
-                base_button()
-                    .flex_row()
-                    .items_center()
-                    .gap_3()
-                    .mx_2()
-                    .px_3()
-                    .h(px(50.0))
-                    .rounded(px(10.0))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(move || tokens::hover()))
-                    .style_when(current, |s| s.bg(move || tokens::accent()))
-                    .accessibility_label(move || track.with(|t| t.as_ref().map(|t| SharedString::from(t.display()))))
-                    .on_press(move || player::play_at(untracked(|| at.index())))
-                    .child(artwork(move || track.with(|t| t.as_ref().and_then(|t| t.artwork.clone())), 34.0, 7.0))
-                    .child(
-                        view()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .child(
-                                text(move || track.with(|t| t.as_ref().map(|t| t.title.clone()).unwrap_or_default()))
-                                    .text_size(px(13.0))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .number_of_lines(1)
-                                    .text_color(move || if current() { tokens::primary() } else { tokens::foreground() }),
-                            )
-                            .child(
-                                text(move || track.with(|t| t.as_ref().map(|t| t.artist_or_unknown()).unwrap_or_default()))
-                                    .text_size(px(11.5))
-                                    .number_of_lines(1)
-                                    .text_color(move || tokens::muted_foreground()),
-                            ),
-                    )
-                    .child(
-                        text(move || track.with(|t| t.as_ref().and_then(|t| t.duration_ms).map(format_time).unwrap_or_default()))
-                            .text_size(px(11.5))
-                            .tabular_nums()
-                            .text_color(move || tokens::muted_foreground()),
-                    )
-                    .child(when(move || !current(), move || {
-                        icon_button(Icon::Close, t!("now_playing.remove"), Variant::Ghost, Size::Sm, move || {
-                            player::remove_at(untracked(|| at.index()))
-                        })
-                    }))
-            })
-            .estimated_item_size(px(50.0))
-            .empty(text(t!("now_playing.queue_empty")).p_5().text_size(px(13.0)).text_color(move || tokens::muted_foreground()))
-            .flex_1(),
-        )
+        .child(view().flex_1().min_h(px(0.0)).child(dynamic(move || {
+            if tracks.with(Vec::is_empty) {
+                return untracked(|| {
+                    text(t!("now_playing.queue_empty")).p_5().text_size(px(13.0)).text_color(move || tokens::muted_foreground()).into_element()
+                });
+            }
+            untracked(move || track_list_narrow(tracks, Context::Queue, selection).into_element())
+        })))
 }
