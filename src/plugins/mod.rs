@@ -274,6 +274,16 @@ pub fn init() {
             if signed_in && plugin.auth() == AuthKind::WebLogin {
                 // Its page opens, so it is ready to search and play.
                 plugin.warm_up();
+                // The remembered sign-in is the app's; the session is the web
+                // data's, which another build of the app (or the provider
+                // ending it) may not share. The page has the last word.
+                if let Some(app) = webapp::apps().into_iter().find(|a| a.id == id) {
+                    spawn(async move {
+                        if webapp::session(app, 30).await == Some(false) && untracked(|| status(id).signed_in) {
+                            set_signed_in(id, false, None);
+                        }
+                    });
+                }
             }
             store.update(|all| {
                 let status = all.entry(id.to_owned()).or_default();

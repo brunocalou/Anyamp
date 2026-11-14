@@ -408,3 +408,20 @@ pub async fn wait_for(app: &App, check: &str, seconds: u64) -> bool {
     }
     false
 }
+
+/// Whether `app`'s page holds a signed-in session, polled for up to
+/// `seconds` (its page may still be drawing the account). `None` when the
+/// page never answered (offline, not loaded), so a remembered sign-in is
+/// only dropped on the page's own word.
+pub async fn session(app: &App, seconds: u64) -> Option<bool> {
+    let mut answered = false;
+    for _ in 0..seconds {
+        match eval(app, "window.__anyamp.signedIn()").await.ok().and_then(|v| v.as_bool()) {
+            Some(true) => return Some(true),
+            Some(false) => answered = true,
+            None => {}
+        }
+        timer(Duration::from_secs(1)).await;
+    }
+    answered.then_some(false)
+}
