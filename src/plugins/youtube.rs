@@ -29,6 +29,59 @@ pub static WEB: webapp::App = webapp::App {
 /// signed in, its cookie-based authorization) and the watch page's video.
 const BOOT: &str = r#"
 (function () {
+  // No ads: YouTube serves its video ads from its own servers, with the
+  // video, so blocking requests cannot tell them apart. The player data
+  // (the page's `ytInitialPlayerResponse`, and what `/youtubei/v1/player`
+  // answers, through `fetch` or `JSON.parse`) loses its ad slots before the
+  // player reads it, and the message YouTube shows ad blockers (which pauses
+  // the video, in a page no one sees) with them. An ad that plays anyway
+  // runs muted at 16x and is skipped to its end.
+  if (window.__anyampNoAds) return;
+  window.__anyampNoAds = true;
+  const AD_KEYS = ['adPlacements', 'adSlots', 'playerAds', 'adBreakHeartbeatParams'];
+  const prune = (o, depth) => {
+    if (!o || typeof o !== 'object' || depth > 3) return o;
+    if (Array.isArray(o)) { o.forEach(x => prune(x, depth + 1)); return o; }
+    for (const k of AD_KEYS) if (k in o) delete o[k];
+    const ui = o.auxiliaryUi && o.auxiliaryUi.messageRenderers;
+    if (ui && ui.enforcementMessageViewModel) delete ui.enforcementMessageViewModel;
+    if (o.playerResponse) prune(o.playerResponse, depth + 1);
+    if (o.response) prune(o.response, depth + 1);
+    return o;
+  };
+  const parse = JSON.parse;
+  JSON.parse = function () { return prune(parse.apply(this, arguments), 0); };
+  const json = Response.prototype.json;
+  Response.prototype.json = function () { return json.call(this).then(j => prune(j, 0)); };
+  let initial;
+  try {
+    Object.defineProperty(window, 'ytInitialPlayerResponse', { configurable: true, get: () => initial, set: (v) => { initial = prune(v, 0); } });
+  } catch (e) {}
+  let quieted = null;
+  setInterval(() => { try {
+    const player = document.querySelector('#movie_player');
+    const v = document.querySelector('#movie_player video');
+    const enforcement = document.querySelector('ytd-enforcement-message-view-model');
+    if (enforcement) {
+      (enforcement.closest('tp-yt-paper-dialog') || enforcement).remove();
+      if (v && v.paused && !window.__anyampPaused) v.play().catch(() => {});
+    }
+    if (!v) return;
+    if (player && player.classList.contains('ad-showing')) {
+      if (!quieted) quieted = { muted: v.muted };
+      v.muted = true;
+      try { v.playbackRate = 16; } catch (e) {}
+      if (isFinite(v.duration) && v.duration > 0 && v.currentTime < v.duration - 0.1) v.currentTime = v.duration - 0.05;
+      const skip = document.querySelector('.ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern');
+      if (skip) skip.click();
+    } else if (quieted) {
+      v.muted = quieted.muted;
+      v.playbackRate = 1;
+      quieted = null;
+    }
+  } catch (e) {} }, 200);
+})();
+(function () {
   if (window.__anyamp) return;
   const sleep = (ms) => new Promise(r => setTimeout(r, ms));
   const cfg = (k) => (window.ytcfg && ytcfg.get) ? ytcfg.get(k) : null;

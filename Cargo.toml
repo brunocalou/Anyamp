@@ -44,8 +44,12 @@ objc2-foundation = { version = "0.3", features = ["NSString", "NSDictionary", "N
 objc2-media-player = { version = "0.3", features = ["MPRemoteCommandCenter", "MPRemoteCommand", "MPRemoteCommandEvent", "MPNowPlayingInfoCenter", "MPMediaItem", "block2"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-nsh-platform-linux = { version = "0.5.0", default-features = false, features = ["shader", "editor", "emoji-picker", "highlight", "math", "plot", "rich-editor", "term"] }
+# `webview`: WebKitGTK's web views (the providers' pages), which NSH leaves
+# out unless asked.
+nsh-platform-linux = { version = "0.5.0", default-features = false, features = ["shader", "editor", "emoji-picker", "highlight", "math", "plot", "rich-editor", "term", "webview"] }
 keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
+# Content filters (the ad and tracker blocker) on the web views.
+webkit6 = "0.6"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 nsh-platform-windows = { version = "0.5.0", default-features = false, features = ["shader", "editor", "emoji-picker", "highlight", "math", "plot", "rich-editor", "term"] }

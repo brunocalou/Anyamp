@@ -51,6 +51,15 @@ browser's Media Session does the same.
   through Spotify Connect on one of your devices, and YouTube uses a Data API v3 key and its embedded player, shown in
   a small video window.
 
+Ads and trackers are blocked in these pages (`src/blocker/`), from EasyList and EasyPrivacy, as Brave does: on macOS
+and Linux the lists are a WebKit content blocker (`assets/blocker/rules.zip`, compiled once and kept by WebKit) applied
+to every request a page makes; each web view waits on `about:blank` until its rules are in. On Windows, WebView2 takes
+no filter from the app, so the few hundred hosts the lists block whole (`assets/blocker/hosts.txt`) are refused by name
+(`--host-resolver-rules`). YouTube's video ads come from its own servers with the video, so its page script
+(`src/plugins/youtube.rs`) also takes the ad slots out of the player's data, and skips any ad that plays anyway, muted.
+Refresh the lists with
+`tools/blocklists/update.sh` (EasyList and EasyPrivacy are © The EasyList authors, under GPLv3 or CC BY-SA 3.0).
+
 Debug builds can check the hidden web apps from the command line:
 `ANYAMP_PROBE="spotify:daft punk,youtube:daft punk,youtube-play:<video id>" RUST_LOG=info nsh run` logs the search
 results and the playback state.

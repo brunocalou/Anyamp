@@ -4,6 +4,7 @@
 
 mod audio;
 mod blobs;
+mod blocker;
 mod library;
 mod media_keys;
 mod model;
@@ -36,6 +37,7 @@ fn native(registry: &mut Registry) {
 #[component]
 pub fn App() -> impl IntoElement {
     ui::root::init();
+    blocker::init();
     settings::init();
     library::init();
     plugins::init();

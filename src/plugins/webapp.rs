@@ -227,12 +227,12 @@ pub fn host() -> impl IntoElement {
 }
 
 fn hidden_page(app: &'static App, s: Slot) -> impl IntoElement {
-    web_view(move || s.url.get())
+    crate::blocker::web_view(move || s.url.get())
         .element_ref(&s.el)
         .incognito(false)
         .user_agent(SAFARI.to_owned())
-        .injected_java_script_before_content(app.boot.to_owned())
-        .injected_java_script(app.boot.to_owned())
+        .injected_java_script_before_content(crate::blocker::page_script(app.boot))
+        .injected_java_script(crate::blocker::page_script(app.boot))
         .absolute()
         .left(px(0.0))
         .top(px(0.0))
@@ -240,7 +240,9 @@ fn hidden_page(app: &'static App, s: Slot) -> impl IntoElement {
         .on_load_start(move |n: &WebNavigation| log::debug!("{} loading {}", app.id, n.url))
         .on_load(move |n: &WebNavigation| {
             log::debug!("{} loaded {}", app.id, n.url);
-            s.loaded.set(true);
+            if !crate::blocker::is_placeholder(&n.url) {
+                s.loaded.set(true);
+            }
         })
         .on_message(|data: &str| on_answer(data))
         .on_error(move |e: &str| log::warn!("{}: {e}", app.id))

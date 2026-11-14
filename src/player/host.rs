@@ -137,7 +137,8 @@ fn frame(content: AnyElement) -> View {
 fn embed_player(embed: super::Embed) -> AnyElement {
     let session = embed.session;
     let ended = stored(false);
-    let mut player = web_view(embed.url.clone())
+    let url = embed.url.clone();
+    let mut player = crate::blocker::web_view(move || url.clone())
         .element_ref(&super::web_ref())
         .incognito(false)
         .scrollable(false)
@@ -163,7 +164,7 @@ fn embed_player(embed: super::Embed) -> AnyElement {
         })
         .on_error(|message: &str| log::warn!("video: {message}"));
     if let Some(script) = embed.script {
-        player = player.injected_java_script(script.to_owned());
+        player = player.injected_java_script(crate::blocker::page_script(script));
     }
     player.into_element()
 }
