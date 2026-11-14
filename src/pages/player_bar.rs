@@ -165,6 +165,7 @@ pub fn player_bar() -> impl IntoElement {
                 .child(
                     view()
                         .element_ref(&shell::bar_cover())
+                        .bind_opacity(&shell::bar_cover_shown())
                         .child(artwork(move || player::current().and_then(|t| t.artwork), 52.0, 10.0).shadow_md()),
                 )
                 .child(

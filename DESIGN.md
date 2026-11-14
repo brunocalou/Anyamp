@@ -53,7 +53,8 @@ marquee, visualizer, spinner) do not start, and press scales are off.
 | Track rows | Hover / current | Wash `INSTANT`; play overlay fades in; current row shows bouncing bars |
 | Track menu | Opens / closes | Grows from 0.96, slides 4 pt; leaves faster without overshoot |
 | Home | Hero, tiles, source cards | Hero grows from 0.97 `SLOWER`; tiles and cards rise in a wave; tile play button rises on hover |
-| Now Playing | Opens | Panel rises 40 pt `SLOW`; cover grows from 0.9 `SLOWER` (+80 ms); titles rise (+160 ms); queue slides 24 pt |
+| Now Playing | Opens | Sheet and queue fade in `SLOW`; the cover flies from the player bar's (hero: spring, response 420 ms, damping 0.86) as the bar slides 110 pt out of view; titles rise 10 pt (+160 ms). In flight the cover rides above the titles and controls; the bar's cover hides the frame the flight starts: one cover on screen |
+| Now Playing | Closes | Sheet fades `BASE`; the cover flies back to the bar's as the bar returns; the bar's cover reappears the frame it lands, the flying one hiding in the same frame. Reduced motion: no flight; the cover fades in and out in place |
 | Now Playing | Playing | Cover breathes 1.0 ↔ 1.025 over 3.6 s; stops when paused |
 | Video window (YouTube) | Appears | Grows from 0.9, `SLOW`; close button fades in on hover |
 | Toasts | Arrive / leave | Grow from 0.94 and fade, `SLOW`; dismiss on timer |

@@ -63,6 +63,21 @@ thread_local! {
     static BAR_COVER: Cell<Option<ElementRef>> = const { Cell::new(None) };
     /// How far the player bar is pushed down (out of view under Now Playing).
     static BAR_SHIFT: Cell<Option<AnimatedValue>> = const { Cell::new(None) };
+    /// The player bar's cover's opacity: 0 while the Now Playing cover
+    /// stands in for it (in flight, or open), so it never shows twice.
+    static BAR_COVER_SHOWN: Cell<Option<AnimatedValue>> = const { Cell::new(None) };
+}
+
+/// The player bar's cover's opacity (see `BAR_COVER_SHOWN`).
+pub fn bar_cover_shown() -> AnimatedValue {
+    BAR_COVER_SHOWN.with(|c| match c.get() {
+        Some(v) => v,
+        None => {
+            let v = crate::ui::root::run(|| animated_value(1.0));
+            c.set(Some(v));
+            v
+        }
+    })
 }
 
 /// The player bar's shift down.

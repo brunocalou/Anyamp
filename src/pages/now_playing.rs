@@ -92,6 +92,12 @@ pub fn now_playing() -> impl IntoElement {
     let hero_shown = animated_value(0.0);
     let big = element_ref();
     let calm = reduce_motion();
+    // The bar's cover hides while this one stands in for it, swapping in
+    // the same frame at each end: one cover on screen, never two.
+    let source = shell::bar_cover_shown();
+    // In flight the cover passes over the titles and controls: it rides
+    // above them until it lands.
+    let flying = signal(false);
     spawn(async move {
         let offset = if calm { None } else { hero_offset(big).await };
         if let Some((dx, dy, scale)) = offset {
@@ -99,9 +105,15 @@ pub fn now_playing() -> impl IntoElement {
             hero_y.set(dy);
             hero_scale.set(scale);
             hero_shown.set(1.0);
-            let _ = hero_x.spring(0.0, hero_spring());
-            let _ = hero_y.spring(0.0, hero_spring());
-            let _ = hero_scale.spring(1.0, hero_spring());
+            source.set(0.0);
+            flying.set(true);
+            let x = hero_x.spring(0.0, hero_spring());
+            let y = hero_y.spring(0.0, hero_spring());
+            let s = hero_scale.spring(1.0, hero_spring());
+            // Landed, unless the way out took over mid-flight.
+            if x.await && y.await && s.await {
+                flying.set(false);
+            }
         } else {
             let _ = hero_shown.timing(1.0, motion::SLOW, motion::settle());
         }
@@ -120,11 +132,19 @@ pub fn now_playing() -> impl IntoElement {
             let fade = sheet.timing(0.0, motion::BASE, motion::settle());
             let _ = bar.spring(0.0, hero_spring());
             if let Some((dx, dy, scale)) = offset {
-                let _ = hero_x.spring(dx, hero_spring());
-                let _ = hero_y.spring(dy, hero_spring());
-                let _ = hero_scale.spring(scale, hero_spring()).await;
+                flying.set(true);
+                let x = hero_x.spring(dx, hero_spring());
+                let y = hero_y.spring(dy, hero_spring());
+                let s = hero_scale.spring(scale, hero_spring());
+                let _ = (x.await, y.await, s.await);
+                // Landed: the bar's own cover takes over in the same frame.
+                hero_shown.set(0.0);
+                source.set(1.0);
             } else {
                 let _ = hero_shown.timing(0.0, motion::BASE, motion::settle());
+                // No flight back (the bar's cover could not be measured):
+                // it fades back in place as this one fades out.
+                let _ = source.timing(1.0, motion::BASE, motion::settle());
                 let _ = fade.await;
             }
             shell::unmount_now_playing();
@@ -132,8 +152,9 @@ pub fn now_playing() -> impl IntoElement {
     })));
     cleanup(move || {
         shell::set_now_playing_closer(None);
-        // Closed by other means: the bar comes back.
+        // Closed by other means: the bar and its cover come back.
         let _ = bar.spring(0.0, hero_spring());
+        source.set(1.0);
     });
     let cover = move || player::current().and_then(|t| t.artwork);
     let wide = computed(|| window().width.0 > 900.0);
@@ -209,9 +230,10 @@ pub fn now_playing() -> impl IntoElement {
                         .items_center()
                         .justify_center()
                         .gap_6()
+                        .z_index(move || if flying.get() { 1 } else { 0 })
                         .child(
                             // Where the cover lands (measured, never moved)...
-                            view().element_ref(&big).size(px(COVER)).child(
+                            view().element_ref(&big).size(px(COVER)).z_index(move || if flying.get() { 1 } else { 0 }).child(
                                 // ...and the cover, flying in from the bar.
                                 view()
                                     .bind_translate_x(&hero_x)
