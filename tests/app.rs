@@ -72,7 +72,7 @@ fn the_language_changes_to_portuguese() -> Result<(), String> {
 fn sources_list_every_plugin() -> Result<(), String> {
     let mut app = start();
     app.press("label:Sources")?;
-    app.wait_for("Search Spotify and play on your devices.")?;
+    app.wait_for("Search Spotify, play your liked songs.")?;
     app.wait_for("Search YouTube and play music videos.")?;
     app.wait_for("Songs and folders on this device.")?;
     Ok(())
@@ -133,5 +133,20 @@ fn selected_tracks_move_down_together() -> Result<(), String> {
     let first = app.screen().texts().into_iter().position(|t| t == "Bravo");
     let second = app.screen().texts().into_iter().position(|t| t == "Alpha");
     assert!(first < second, "Bravo comes before Alpha after moving Alpha down");
+    Ok(())
+}
+
+#[test]
+fn taps_toggle_rows_in_select_mode() -> Result<(), String> {
+    let mut app = start_with_tracks();
+    app.press("text:Select")?;
+    app.press("label:Alpha")?;
+    app.wait_for("1 selected")?;
+    // A second row joins the selection, as in iOS lists.
+    app.press("label:Bravo")?;
+    app.wait_for("2 selected")?;
+    // Tapping a selected row takes it out.
+    app.press("label:Alpha")?;
+    app.wait_for("1 selected")?;
     Ok(())
 }

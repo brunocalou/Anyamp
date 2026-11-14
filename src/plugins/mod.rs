@@ -16,6 +16,7 @@ mod http;
 mod local;
 mod oauth;
 mod spotify;
+pub mod webapp;
 mod youtube;
 
 use std::{cell::Cell, collections::HashMap, future::Future, pin::Pin};
@@ -37,6 +38,9 @@ pub enum AuthKind {
     ApiKey,
     /// The provider's sign-in page (OAuth 2 with PKCE).
     OAuth,
+    /// The provider's own web app, signed in on its own page
+    /// ([`webapp`]); no key or developer app.
+    WebLogin,
 }
 
 /// How a plugin's tracks play.
@@ -107,7 +111,7 @@ pub trait Plugin: Sync {
         match self.auth() {
             AuthKind::None => true,
             AuthKind::ApiKey => self.fields().iter().all(|f| !value(self.id(), f.key).is_empty()),
-            AuthKind::OAuth => status(self.id()).signed_in,
+            AuthKind::OAuth | AuthKind::WebLogin => status(self.id()).signed_in,
         }
     }
     fn search(&self, query: String) -> LocalFuture<Result<Vec<Track>, String>>;
@@ -134,6 +138,8 @@ pub trait Plugin: Sync {
     fn embed_script(&self) -> Option<&'static str> {
         None
     }
+    /// Opens what it needs early (a web app's hidden page).
+    fn warm_up(&self) {}
     /// [`Engine::Remote`]: carries out `command`, answering with where the
     /// remote player is when it knows.
     fn remote(&self, _command: RemoteCommand) -> LocalFuture<Result<Option<RemoteState>, String>> {
@@ -216,8 +222,16 @@ pub async fn set_value(id: &'static str, field: ConfigField, value: String) -> R
     Ok(())
 }
 
-/// Marks plugin `id` signed in or out.
+/// Marks plugin `id` signed in or out (remembered for web sign-ins, whose
+/// session lives in the web app's cookies).
 pub fn set_signed_in(id: &str, signed_in: bool, account: Option<String>) {
+    if by_id(id).is_some_and(|p| p.auth() == AuthKind::WebLogin) {
+        if signed_in {
+            persist::save(&storage_key(id, "web_account"), &account.clone().unwrap_or_default());
+        } else {
+            persist::remove(&storage_key(id, "web_account"));
+        }
+    }
     store().update(|all| {
         let status = all.entry(id.to_owned()).or_default();
         status.signed_in = signed_in;
@@ -227,6 +241,7 @@ pub fn set_signed_in(id: &str, signed_in: bool, account: Option<String>) {
 
 /// Makes the store and loads every plugin's values (secrets asynchronously).
 pub fn init() {
+    webapp::init();
     let mut initial = HashMap::new();
     for plugin in all() {
         let mut status = Status { loading: true, ..Status::default() };
@@ -248,18 +263,80 @@ pub fn init() {
                     values.insert(field.key.to_owned(), v);
                 }
             }
-            let signed_in =
-                plugin.auth() == AuthKind::OAuth && oauth::has_token(id).await;
+            let web = (plugin.auth() == AuthKind::WebLogin)
+                .then(|| persist::load::<String>(&storage_key(id, "web_account")))
+                .flatten();
+            let signed_in = match plugin.auth() {
+                AuthKind::OAuth => oauth::has_token(id).await,
+                AuthKind::WebLogin => web.is_some(),
+                _ => false,
+            };
+            if signed_in && plugin.auth() == AuthKind::WebLogin {
+                // Its page opens, so it is ready to search and play.
+                plugin.warm_up();
+            }
             store.update(|all| {
                 let status = all.entry(id.to_owned()).or_default();
                 status.values.extend(values);
                 status.signed_in = signed_in;
+                if let Some(account) = web.filter(|a| !a.is_empty()) {
+                    status.account = Some(account);
+                }
                 status.loading = false;
             });
         }
         // Coming back from a provider's sign-in page (the web).
         oauth::finish_redirect().await;
     });
+    #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+    probe();
+}
+
+/// Debug builds: `ANYAMP_PROBE="spotify:query,youtube:query"` searches each
+/// at startup and logs what comes back (checks the hidden web apps).
+#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+fn probe() {
+    let Ok(spec) = std::env::var("ANYAMP_PROBE") else { return };
+    for item in spec.split(',') {
+        let Some((id, query)) = item.split_once(':') else { continue };
+        if let Some(id) = id.strip_suffix("-play") {
+            // `youtube-play:<video id>`: plays it and logs where it is.
+            let Some(plugin) = by_id(id) else { continue };
+            let locator = query.to_owned();
+            crate::ui::root::spawn_task(async move {
+                timer(std::time::Duration::from_secs(3)).await;
+                let track = Track { id: format!("{}:{locator}", plugin.id()), source: plugin.id().into(), title: "probe".into(), locator, ..Track::default() };
+                log::info!("probe play: {:?}", plugin.remote(RemoteCommand::Play(track)).await);
+                let app = webapp::apps().into_iter().find(|a| a.id == plugin.id());
+                for _ in 0..20 {
+                    timer(std::time::Duration::from_secs(2)).await;
+                    if let Some(app) = app {
+                        log::info!("probe raw: {:?}", webapp::eval(app, "(() => { const s = window.__anyamp.state(); const v = document.querySelector('video'); return Object.assign(s, { href: location.pathname + location.search, vt: v ? v.currentTime : -1, vp: v ? v.paused : null, muted: v ? v.muted : null, rs: v ? v.readyState : -1 }); })()").await);
+                    }
+                }
+                log::info!("probe pause: {:?}", plugin.remote(RemoteCommand::Pause).await);
+            });
+            continue;
+        }
+        let Some(plugin) = by_id(id) else { continue };
+        let query = query.to_owned();
+        crate::ui::root::spawn_task(async move {
+            timer(std::time::Duration::from_secs(3)).await;
+            if let Some(app) = webapp::apps().into_iter().find(|a| a.id == plugin.id()) {
+                let diag = webapp::eval(app, "({ href: location.href, ready: document.readyState, boot: typeof window.__anyamp, ua: navigator.userAgent.slice(0, 60) })").await;
+                log::info!("probe {} page: {diag:?}", plugin.id());
+            }
+            match plugin.search(query.clone()).await {
+                Ok(tracks) => log::info!(
+                    "probe {}: {} results for {query:?}: {:?}",
+                    plugin.id(),
+                    tracks.len(),
+                    tracks.iter().take(3).map(|t| t.display()).collect::<Vec<_>>()
+                ),
+                Err(e) => log::warn!("probe {}: {e}", plugin.id()),
+            }
+        });
+    }
 }
 
 /// Where OAuth providers send the user back (shown in setup help).

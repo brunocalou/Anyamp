@@ -223,7 +223,37 @@ async fn embedded(plugin: &'static dyn Plugin, track: Track, session: u64) {
     }
 }
 
+thread_local! {
+    /// Counts each plugin's remote sessions: an ended one pauses its player
+    /// only if no newer one of that plugin took it over.
+    static REMOTE_GEN: std::cell::RefCell<std::collections::HashMap<&'static str, u64>> = std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// Pauses the remote player when its session ends without a successor
+/// (Stop, or the queue ran out): a hidden web player would play on.
+struct RemoteGuard(&'static dyn Plugin, u64);
+
+impl Drop for RemoteGuard {
+    fn drop(&mut self) {
+        let (plugin, generation) = (self.0, self.1);
+        crate::ui::root::spawn_task(async move {
+            timer(Duration::from_millis(300)).await;
+            // A newer session of the same plugin owns the player now.
+            if REMOTE_GEN.with(|g| g.borrow().get(plugin.id()).copied()) == Some(generation) {
+                let _ = plugin.remote(RemoteCommand::Pause).await;
+            }
+        });
+    }
+}
+
 async fn remote(plugin: &'static dyn Plugin, track: Track) {
+    let generation = REMOTE_GEN.with(|g| {
+        let mut g = g.borrow_mut();
+        let n = g.entry(plugin.id()).or_insert(0);
+        *n += 1;
+        *n
+    });
+    let _guard = RemoteGuard(plugin, generation);
     if let Err(e) = plugin.remote(RemoteCommand::Play(track)).await {
         return super::report_error(e);
     }

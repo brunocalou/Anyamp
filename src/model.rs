@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 /// A song from any source. `id` is unique across sources:
 /// `<source>:<the source's own id>`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Track {
     pub id: String,
     /// The plugin it comes from (`local`, `spotify`, `youtube`, ...).

@@ -125,7 +125,7 @@ fn plugin_card(plugin: &'static dyn Plugin, index: usize) -> impl IntoElement {
                 })),
         )
         .children(plugin.fields().into_iter().map(move |f| config_field(plugin, f)))
-        .child((plugin.auth() == AuthKind::OAuth).then(|| {
+        .child(matches!(plugin.auth(), AuthKind::OAuth | AuthKind::WebLogin).then(|| {
             view()
                 .flex_row()
                 .items_center()

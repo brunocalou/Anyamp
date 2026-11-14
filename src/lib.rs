@@ -50,5 +50,6 @@ pub fn App() -> impl IntoElement {
         .text_color(move || ui::tokens::foreground())
         .child(shell::localized())
         .child(player::host())
+        .child(plugins::webapp::host())
         .child(ui::toast::host())
 }

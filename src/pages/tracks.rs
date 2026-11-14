@@ -95,7 +95,8 @@ impl Selection {
         }
     }
 
-    /// A press on a row: one, ⌘ toggles, ⇧ a range from the last press.
+    /// A press on a row in select mode: it toggles (as iOS lists do); ⇧
+    /// adds the range from the last press.
     fn press(&self, tracks: Memo<Vec<Track>>, id: &str, toggle: bool, range: bool) {
         let anchor = self.anchor.get().filter(|_| range);
         self.ids.update(|ids| match anchor {
@@ -104,19 +105,13 @@ impl Selection {
                 let (Some(i), Some(j)) = (order.iter().position(|x| *x == a), order.iter().position(|x| x == id)) else {
                     return;
                 };
-                if !toggle {
-                    ids.clear();
-                }
+                let _ = toggle;
                 ids.extend(order[i.min(j)..=i.max(j)].iter().cloned());
             }
-            None if toggle => {
+            None => {
                 if !ids.remove(id) {
                     ids.insert(id.to_owned());
                 }
-            }
-            None => {
-                ids.clear();
-                ids.insert(id.to_owned());
             }
         });
         if !range {
@@ -140,18 +135,49 @@ impl Selection {
     }
 }
 
+/// A drag of rows by their handle: which row, the rows it carries, how
+/// far the pointer has moved.
+#[derive(Clone, Copy)]
+struct Drag {
+    id: Signal<Option<String>>,
+    from: Stored<usize>,
+    moving: Signal<BTreeSet<String>>,
+    start: Stored<f32>,
+    dy: Signal<f32>,
+}
+
+impl Drag {
+    fn new() -> Self {
+        Drag { id: signal(None), from: stored(0), moving: signal(BTreeSet::new()), start: stored(0.0), dy: signal(0.0) }
+    }
+
+    /// Where the dragged rows land, as an index (tracked).
+    fn target(&self, len: usize) -> usize {
+        let steps = (self.dy.get() / ROW).round() as i64;
+        (self.from.get() as i64 + steps).clamp(0, len.saturating_sub(1) as i64) as usize
+    }
+}
+
 /// A virtualized list of `tracks`.
 pub fn track_list(tracks: Memo<Vec<Track>>, context: Context, selection: Selection) -> impl IntoElement {
     let context = Rc::new(context);
     let wide = computed(|| window().width.0 > 1100.0);
-    view().flex_1().min_h(px(0.0)).child(when(move || selection.active.get(), {
+    let drag = Drag::new();
+    view().flex_1().min_h(px(0.0))
+    // The pointer, while it drags a row anywhere over the list.
+    .on_mouse_move(move |e: &MouseEvent| {
+        if drag.id.with_untracked(Option::is_some) && e.pressed_button.is_some() {
+            drag.dy.set(e.page_position.y.0 - drag.start.get());
+        }
+    })
+    .child(when(move || selection.active.get(), {
         let context = context.clone();
         move || action_bar(tracks, context.clone(), selection)
     }))
     .child(
         virtual_list(move || tracks.with(Vec::len), move |at| {
             let context = context.clone();
-            row(tracks, at, context, wide, selection)
+            row(tracks, at, context, wide, selection, drag)
         })
         .keys(move || tracks.with(|t| t.iter().map(|t| t.id.clone()).collect::<Vec<_>>()))
         .estimated_item_size(px(ROW))
@@ -330,7 +356,7 @@ fn add_to_playlist_menu(tracks: Memo<Vec<Track>>, selection: Selection, none: im
         }))
 }
 
-fn row(tracks: Memo<Vec<Track>>, at: Position, context: Rc<Context>, wide: Memo<bool>, selection: Selection) -> impl IntoElement {
+fn row(tracks: Memo<Vec<Track>>, at: Position, context: Rc<Context>, wide: Memo<bool>, selection: Selection, list_drag: Drag) -> impl IntoElement {
     let track = computed(move || tracks.with(|t| t.get(at.index()).cloned()));
     let id = move || track.with(|t| t.as_ref().map(|t| t.id.clone()).unwrap_or_default());
     let field = move |f: fn(&Track) -> String| move || track.with(|t| t.as_ref().map(f).unwrap_or_default());
@@ -344,24 +370,49 @@ fn row(tracks: Memo<Vec<Track>>, at: Position, context: Rc<Context>, wide: Memo<
         let all = tracks.get_untracked();
         player::play_list(all, untracked(|| at.index()));
     };
-    // The row being dragged follows the pointer natively.
+    // While a row is dragged it follows the pointer and the rows between
+    // where it was and where it would land step aside, on springs.
     let drag = animated_value(0.0);
-    let dragging = signal(false);
+    let dragging = computed(move || {
+        let mine = id();
+        list_drag.id.with(|d| d.is_some()) && list_drag.moving.with(|m| m.contains(&mine))
+    });
+    effect(move || {
+        let Some(_) = list_drag.id.get() else {
+            drag.set(0.0);
+            return;
+        };
+        if dragging.get() {
+            drag.set(list_drag.dy.get());
+            return;
+        }
+        let len = tracks.with_untracked(Vec::len);
+        let from = list_drag.from.get();
+        let to = list_drag.target(len);
+        let i = at.index();
+        let shift = if from < i && i <= to {
+            -ROW
+        } else if to <= i && i < from {
+            ROW
+        } else {
+            0.0
+        };
+        let _ = drag.spring(shift, Spring::new(220.0).damping_ratio(0.86));
+    });
     let reorders = context.reorders();
     let drop_context = context.clone();
     let on_drop = move |dy: f32| {
-        let from = untracked(|| at.index());
+        let from = list_drag.from.get();
         let steps = (dy / ROW).round() as i64;
-        drag.set(0.0);
-        dragging.set(false);
+        let moving = list_drag.moving.get_untracked();
+        list_drag.id.set(None);
+        list_drag.dy.set(0.0);
+        list_drag.moving.set(BTreeSet::new());
         if steps == 0 {
             return;
         }
         let visible: Vec<String> = tracks.with_untracked(|t| t.iter().map(|t| t.id.clone()).collect());
         let to = (from as i64 + steps).clamp(0, visible.len() as i64 - 1) as usize;
-        let mine = untracked(id);
-        // A selected row carries the whole selection with it.
-        let moving = if untracked(selected) { selection.ids.get_untracked() } else { BTreeSet::from([mine]) };
         drop_context.apply_order(&order::drop_block(&visible, &moving, from, to));
     };
     // The first rows come in as a wave when the list opens.
@@ -392,10 +443,6 @@ fn row(tracks: Memo<Vec<Track>>, at: Position, context: Rc<Context>, wide: Memo<
                     play();
                     return;
                 }
-            }
-            if e.clicks >= 2 && !range && !toggle {
-                play();
-                return;
             }
             selection.press(tracks, &untracked(id), toggle, range);
         })
@@ -497,9 +544,25 @@ fn row(tracks: Memo<Vec<Track>>, at: Position, context: Rc<Context>, wide: Memo<
             .duration(motion::INSTANT)
             .group_hover(|s| s.opacity(0.9))
             .label(t!("select.drag"))
-            .pan_values(None, Some(&drag))
-            .on_pan_start(move |_: &PanEvent| dragging.set(true))
-            .on_pan_end(move |e: &PanEvent| on_drop(e.value_y.unwrap_or(0.0)))
+            .window_drag(false)
+            .on_press_down(move |e: &PressEvent| {
+                let mine = untracked(id);
+                // A selected row carries the whole selection with it.
+                let moving = if untracked(selected) { selection.ids.get_untracked() } else { BTreeSet::from([mine.clone()]) };
+                list_drag.from.replace(untracked(|| at.index()));
+                list_drag.start.replace(e.page_position.y.0);
+                list_drag.moving.set(moving);
+                list_drag.dy.set(0.0);
+                list_drag.id.set(Some(mine));
+            })
+            // The handle takes its own presses (they never play the row).
+            .on_press(|_: &PressEvent| {})
+            .on_press_up(move |_: &PressEvent| {
+                // Where the pointer last moved the rows to.
+                if list_drag.id.with_untracked(Option::is_some) {
+                    on_drop(list_drag.dy.get_untracked());
+                }
+            })
             .child(icon(Icon::Grip, 16.0).text_color(move || tokens::muted_foreground()))
             .into_element()
     }))

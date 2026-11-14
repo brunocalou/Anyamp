@@ -41,12 +41,19 @@ browser's Media Session does the same.
 
 - **Local files**: add songs or folders (tags and covers are read with `lofty`). On the web, files are copied into the
   browser's IndexedDB.
-- **Spotify**: create an app at developer.spotify.com, add the redirect URI shown in Sources
-  (`http://127.0.0.1:43821/callback` on macOS, the page's address on the web), paste the client ID, sign in. Spotify
-  does not give apps audio streams: Anyamp plays through **Spotify Connect** on one of your devices (Premium needed) and
-  drives it with its own controls.
-- **YouTube**: paste a YouTube Data API v3 key. Videos play in YouTube's embedded player, shown in a small video
-  window (YouTube's terms require it visible).
+- **Spotify** (macOS): *Sign in to Spotify* opens Spotify's own sign-in page in a window; no developer app or key.
+  Spotify's web player then runs hidden in Anyamp (`src/plugins/webapp.rs`): it plays the music (Premium needed), and
+  search and your liked songs come from the web player's own queries. Anyamp drives its controls (play, pause, seek,
+  volume) and reads where it is.
+- **YouTube** (macOS): search works with no account; *Sign in to YouTube* (Google's own page) adds your liked videos.
+  YouTube's site runs hidden in Anyamp: search uses the site's own API from its page, and tracks play in its watch page.
+- **On the web** a page cannot host another site's, so Spotify uses OAuth with your own app's client ID and plays
+  through Spotify Connect on one of your devices, and YouTube uses a Data API v3 key and its embedded player, shown in
+  a small video window.
+
+Debug builds can check the hidden web apps from the command line:
+`ANYAMP_PROBE="spotify:daft punk,youtube:daft punk,youtube-play:<video id>" RUST_LOG=info nsh run` logs the search
+results and the playback state.
 
 ## Winamp skins
 
@@ -68,8 +75,8 @@ main window, equalizer and playlist editor, docked, and every classic control wo
 
 The equalizer, balance and visualizer act on Anyamp's own audio engine (`src/audio/`): on macOS a decode thread
 (symphonia) feeds the output device (cpal) through the preamp, ten filters, balance and volume, with an FFT for the
-spectrum; on the web the same chain is a Web Audio graph. Spotify (Spotify Connect) and YouTube (its embedded player)
-play outside the app, so the equalizer cannot reach them and their visualizer moves on its own.
+spectrum; on the web the same chain is a Web Audio graph. Spotify and YouTube
+play in their own web players, so the equalizer cannot reach them and their visualizer moves on its own.
 
 ### Modern skins (`.wal`)
 

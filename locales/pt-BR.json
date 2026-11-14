@@ -172,9 +172,11 @@
     "client_id": "Client ID",
     "client_id_help": "Crie um app em developer.spotify.com, adicione %{redirect} como Redirect URI e cole o Client ID dele.",
     "no_device": "Abra o Spotify em um dos seus dispositivos primeiro: o Anyamp toca pelo Spotify Connect.",
-    "playback_note": "O Spotify toca pelo Spotify Connect em um dos seus dispositivos (o app do Spotify neste computador, um celular, uma caixa de som) e exige Premium. Os controles do Anyamp comandam a reprodução.",
+    "playback_note": "Entre com sua conta do Spotify: o próprio player web do Spotify roda escondido no Anyamp e toca a música. Tocar exige Premium.",
     "premium": "É preciso ter Spotify Premium para controlar a reprodução.",
-    "tagline": "Busque no Spotify e toque nos seus dispositivos."
+    "tagline": "Busque no Spotify, toque suas músicas curtidas.",
+    "no_web_player": "O player do Spotify ainda está iniciando. Tente de novo em alguns segundos.",
+    "playback_note_web": "O Spotify toca pelo Spotify Connect em um dos seus dispositivos (o app do Spotify neste computador, um celular, uma caixa de som) e exige Premium. Os controles do Anyamp comandam a reprodução."
   },
   "tracks": {
     "add_to": "Adicionar a %{name}",
@@ -255,8 +257,9 @@
     "api_key": "Chave de API",
     "api_key_help": "Crie uma chave da YouTube Data API v3 no Google Cloud Console e cole aqui.",
     "need_key": "Adicione uma chave de API do YouTube em Fontes.",
-    "playback_note": "O YouTube toca no player dele, mostrado numa pequena janela de vídeo, como o YouTube exige.",
-    "tagline": "Busque no YouTube e toque videoclipes."
+    "playback_note": "A busca funciona na hora. Entre com sua conta Google para ver seus vídeos curtidos. O próprio player do YouTube roda escondido no Anyamp e toca a música.",
+    "tagline": "Busque no YouTube e toque videoclipes.",
+    "playback_note_web": "O YouTube toca no próprio player, mostrado numa pequena janela de vídeo, como o YouTube exige."
   },
   "video": {
     "bars": "Barras",
@@ -284,5 +287,12 @@
     "added_one": "1 faixa adicionada",
     "add_to_playlist": "Adicionar à playlist",
     "drag": "Arraste para reordenar"
+  },
+  "webapp": {
+    "unreachable": "O %{name} não respondeu (%{reason}). Tente de novo em instantes.",
+    "desktop_only": "Entrar com sua conta funciona no app para computador.",
+    "sign_in_title": "Entrar no %{name}",
+    "cancelled": "O login foi cancelado.",
+    "not_verified": "Não deu para confirmar o login no %{name}. %{reason}"
   }
 }

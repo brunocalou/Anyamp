@@ -200,6 +200,7 @@ pub async fn has_token(plugin: &str) -> bool {
 }
 
 /// A valid access token, refreshed when it expired.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 pub async fn access_token(config: &Config) -> Result<String, String> {
     let raw = secrets::get(&secret(&config.plugin)).await.ok_or_else(|| t!("plugins.not_signed_in"))?;
     let tokens: Tokens = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
