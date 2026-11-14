@@ -40,7 +40,7 @@ keyring = { version = "3", features = ["apple-native"] }
 # Media keys and the system's Now Playing: MPRemoteCommandCenter.
 objc2 = "0.6"
 block2 = "0.6"
-objc2-foundation = { version = "0.3", features = ["NSString", "NSDictionary", "NSValue", "NSObject"] }
+objc2-foundation = { version = "0.3", features = ["NSString", "NSDictionary", "NSValue", "NSObject", "NSArray"] }
 objc2-media-player = { version = "0.3", features = ["MPRemoteCommandCenter", "MPRemoteCommand", "MPRemoteCommandEvent", "MPNowPlayingInfoCenter", "MPMediaItem", "block2"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]

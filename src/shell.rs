@@ -61,6 +61,20 @@ thread_local! {
     static NOW_PLAYING_CLOSER: std::cell::RefCell<Option<std::rc::Rc<dyn Fn()>>> = const { std::cell::RefCell::new(None) };
     /// The player bar's cover, where the Now Playing cover flies from and to.
     static BAR_COVER: Cell<Option<ElementRef>> = const { Cell::new(None) };
+    /// How far the player bar is pushed down (out of view under Now Playing).
+    static BAR_SHIFT: Cell<Option<AnimatedValue>> = const { Cell::new(None) };
+}
+
+/// The player bar's shift down.
+pub fn bar_shift() -> AnimatedValue {
+    BAR_SHIFT.with(|c| match c.get() {
+        Some(v) => v,
+        None => {
+            let v = crate::ui::root::run(|| animated_value(0.0));
+            c.set(Some(v));
+            v
+        }
+    })
 }
 
 /// Opens or closes the Now Playing view (closing plays its way out).
@@ -176,7 +190,10 @@ fn shell() -> impl IntoElement {
                 .flex_1()
                 .min_w(px(0.0))
                 .child(content())
-                .child(when(move || mode.get() == PlayerMode::Modern, || crate::pages::player_bar::player_bar()))
+                .child(when(move || mode.get() == PlayerMode::Modern, || {
+                    // Slides down under Now Playing as it opens, and back up.
+                    view().bind_translate_y(&bar_shift()).child(crate::pages::player_bar::player_bar())
+                }))
                 .child(when(move || width.get() == Width::Phone, tab_bar)),
         )
         .child(when(now_playing_open, crate::pages::now_playing::now_playing))

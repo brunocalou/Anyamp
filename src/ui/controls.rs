@@ -34,6 +34,8 @@ pub fn text_field(
             input()
                 .value(move || value.get())
                 .on_change(move |text: &str| value.set(text.to_owned()))
+                // Named for assistive technology (and tests) by its hint.
+                .label(placeholder.clone())
                 .placeholder(placeholder)
                 .placeholder_color(|| color(tokens::muted_foreground()))
                 .caret_color(|| color(tokens::primary()))

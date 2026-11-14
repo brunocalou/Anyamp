@@ -299,6 +299,29 @@ fn probe() {
     let Ok(spec) = std::env::var("ANYAMP_PROBE") else { return };
     for item in spec.split(',') {
         let Some((id, query)) = item.split_once(':') else { continue };
+        if id == "nowplaying" {
+            // `nowplaying:<seconds>`: opens Now Playing, closes it after that long.
+            let secs: u64 = query.parse().unwrap_or(3);
+            crate::ui::root::spawn_task(async move {
+                timer(std::time::Duration::from_secs(6)).await;
+                log::info!("probe nowplaying: open");
+                crate::shell::set_now_playing(true);
+                timer(std::time::Duration::from_secs(secs)).await;
+                log::info!("probe nowplaying: close");
+                crate::shell::set_now_playing(false);
+            });
+            continue;
+        }
+        #[cfg(target_os = "macos")]
+        if id == "cookies" {
+            // `cookies:<window title>`: copies that window's web view's cookies.
+            let title = query.to_owned();
+            crate::ui::root::spawn_task(async move {
+                timer(std::time::Duration::from_secs(8)).await;
+                log::info!("probe cookies: {}", webapp::cookies::adopt(title).await);
+            });
+            continue;
+        }
         if let Some(id) = id.strip_suffix("-play") {
             // `youtube-play:<video id>`: plays it and logs where it is.
             let Some(plugin) = by_id(id) else { continue };

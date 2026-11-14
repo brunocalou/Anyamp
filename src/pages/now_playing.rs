@@ -58,6 +58,8 @@ fn timing(ms: f32) -> Timing {
 
 /// The cover's size in the view.
 const COVER: f32 = 320.0;
+/// How far the player bar moves down: out of view.
+const BAR_OUT: f32 = 110.0;
 
 /// Where the bar's cover is relative to the view's: (dx, dy, scale), or
 /// `None` when either is not laid out.
@@ -105,6 +107,9 @@ pub fn now_playing() -> impl IntoElement {
         }
     });
     let _ = sheet.timing(1.0, motion::SLOW, motion::settle());
+    // The player bar slides out of view below.
+    let bar = shell::bar_shift();
+    let _ = bar.spring(BAR_OUT, hero_spring());
     let closing = stored(false);
     shell::set_now_playing_closer(Some(std::rc::Rc::new(move || {
         if closing.replace(true) {
@@ -113,6 +118,7 @@ pub fn now_playing() -> impl IntoElement {
         crate::ui::root::spawn_task(async move {
             let offset = if calm { None } else { hero_offset(big).await };
             let fade = sheet.timing(0.0, motion::BASE, motion::settle());
+            let _ = bar.spring(0.0, hero_spring());
             if let Some((dx, dy, scale)) = offset {
                 let _ = hero_x.spring(dx, hero_spring());
                 let _ = hero_y.spring(dy, hero_spring());
@@ -124,7 +130,11 @@ pub fn now_playing() -> impl IntoElement {
             shell::unmount_now_playing();
         });
     })));
-    cleanup(|| shell::set_now_playing_closer(None));
+    cleanup(move || {
+        shell::set_now_playing_closer(None);
+        // Closed by other means: the bar comes back.
+        let _ = bar.spring(0.0, hero_spring());
+    });
     let cover = move || player::current().and_then(|t| t.artwork);
     let wide = computed(|| window().width.0 > 900.0);
     // The cover breathes while the music plays.
@@ -148,14 +158,14 @@ pub fn now_playing() -> impl IntoElement {
         .child(view().absolute().inset_0().bg(move || tokens::background()).bind_opacity(&sheet))
         .child(
             // The cover, blurred, as the backdrop.
-            when(move || cover().is_some(), move || {
+            view().absolute().inset_0().bind_opacity(&sheet).child(when(move || cover().is_some(), move || {
                 image(move || cover().unwrap_or_default())
                     .absolute()
                     .inset_0()
                     .object_fit(ResizeMode::Cover)
                     .blur_radius(px(60.0))
-                    .bind_opacity(&sheet.mul(0.45))
-            }),
+                    .opacity(0.45)
+            })),
         )
         .child(
             view()
@@ -218,12 +228,11 @@ pub fn now_playing() -> impl IntoElement {
                                     ),
                             ),
                         )
-                        .child(
+                        .child(view().bind_opacity(&sheet).child(
                             view()
                                 .items_center()
                                 .gap(px(6.0))
                                 .max_w(px(520.0))
-                                .bind_opacity(&sheet)
                                 .bind_motion(&motion::entering(motion::rise(10.0, motion::SLOW, 160.0)))
                                 .child(
                                     text(move || player::current().map(|t| t.title).unwrap_or_else(|| t!("player.nothing")))
@@ -243,18 +252,18 @@ pub fn now_playing() -> impl IntoElement {
                                     .number_of_lines(1)
                                     .text_color(move || tokens::muted_foreground()),
                                 ),
-                        )
+                        ))
                         .child(view().w_full().max_w(px(520.0)).bind_opacity(&sheet).child(progress_row()))
                         .child(view().bind_opacity(&sheet).child(transport(60.0)))
                         .child(view().bind_opacity(&sheet).child(volume_row(220.0))),
                 )
-                .child(when(move || wide.get(), move || view().flex_row().bind_opacity(&sheet).child(queue()))),
+                .child(when(move || wide.get(), move || queue(sheet))),
         )
 }
 
 /// The queue: the shared list, so its tracks can be selected and acted
 /// on (play, add to a playlist, move, remove) and dragged into order.
-fn queue() -> impl IntoElement {
+fn queue(sheet: AnimatedValue) -> impl IntoElement {
     let tracks = super::queue::entries();
     let selection = Selection::new(tracks);
     view()
@@ -265,7 +274,8 @@ fn queue() -> impl IntoElement {
         .border_1()
         .border_color(move || tokens::border())
         .overflow_hidden()
-        .bind_motion(&motion::entering(motion::slide_x(24.0, motion::SLOW, 120.0)))
+        // Fades with the view, in and out.
+        .bind_opacity(&sheet)
         .child(
             view()
                 .flex_row()

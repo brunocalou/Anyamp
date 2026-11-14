@@ -165,3 +165,28 @@ fn the_queue_page_selects_and_removes() -> Result<(), String> {
     app.wait_for("2 tracks")?;
     Ok(())
 }
+
+#[test]
+fn search_keeps_its_state_while_away() -> Result<(), String> {
+    let mut app = start_with_tracks();
+    app.press("label:Search")?;
+    app.type_text("label:Artists, songs, albums", "Bravo")?;
+    app.wait_for("text:Bravo")?;
+    app.press("label:Library")?;
+    app.press("label:Search")?;
+    // The query and its results are where they were.
+    app.wait_for("text:Bravo")?;
+    Ok(())
+}
+
+#[test]
+fn a_search_result_plays_without_filling_the_queue() -> Result<(), String> {
+    let mut app = start_with_tracks();
+    app.press("label:Search")?;
+    app.type_text("label:Artists, songs, albums", "a")?;
+    app.wait_for("text:Charlie")?;
+    app.press("label:Charlie")?;
+    app.press("label:Queue")?;
+    app.wait_for("1 track")?;
+    Ok(())
+}

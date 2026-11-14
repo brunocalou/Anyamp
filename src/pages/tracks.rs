@@ -385,9 +385,18 @@ fn row(tracks: Memo<Vec<Track>>, at: Position, context: Rc<Context>, wide: Memo<
     };
     let selecting = move || selection.active.get();
     let selected = move || selecting() && selection.ids.with(|ids| ids.contains(&id()));
+    let in_results = matches!(*context, Context::Results);
     let play = move || {
         if in_queue {
             return player::play_at(untracked(|| at.index()));
+        }
+        // A search result plays alone (put after what plays now): the
+        // queue holds what the user chose, not every result.
+        if in_results {
+            if let Some(t) = track.get_untracked() {
+                player::play_now(t);
+            }
+            return;
         }
         let all = tracks.get_untracked();
         player::play_list(all, untracked(|| at.index()));

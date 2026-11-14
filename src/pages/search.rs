@@ -25,12 +25,45 @@ enum Results {
     Failed(String),
 }
 
+/// What the page shows, kept while the user is elsewhere: coming back
+/// finds the same source, query and results.
+#[derive(Clone, Copy)]
+struct State {
+    query: Signal<String>,
+    source: Signal<SharedString>,
+    liked: Signal<bool>,
+    results: Signal<Results>,
+    /// The (query, source, liked) the results are for.
+    searched: Stored<Option<(String, SharedString, bool)>>,
+    /// Counts searches: only the newest one's answer shows.
+    generation: Stored<u64>,
+}
+
+thread_local! {
+    static STATE: std::cell::Cell<Option<State>> = const { std::cell::Cell::new(None) };
+}
+
+fn state() -> State {
+    STATE.with(|c| match c.get() {
+        Some(s) => s,
+        None => {
+            let s = crate::ui::root::run(|| State {
+                query: signal(String::new()),
+                // Local first: it needs no setup.
+                source: signal(SharedString::from("local")),
+                liked: signal(false),
+                results: signal(Results::Idle),
+                searched: stored(None),
+                generation: stored(0),
+            });
+            c.set(Some(s));
+            s
+        }
+    })
+}
+
 pub fn page() -> impl IntoElement {
-    let query = signal(String::new());
-    // Local first: it needs no setup.
-    let source = signal(SharedString::from("local"));
-    let liked = signal(false);
-    let results = signal(Results::Idle);
+    let State { query, source, liked, results, searched, generation } = state();
     let tracks = computed(move || match results.get() {
         Results::Done(t) => t,
         _ => Vec::new(),
@@ -43,18 +76,34 @@ pub fn page() -> impl IntoElement {
         let source = source.get();
         let liked = liked.get();
         let Some(plugin) = plugins::by_id(&source) else { return };
+        // Back on the page: what it showed is still right.
+        let key = (q.clone(), source.clone(), liked);
+        if searched.get().as_ref() == Some(&key) && untracked(|| matches!(results.get(), Results::Done(_) | Results::Loading)) {
+            return;
+        }
+        searched.replace(Some(key));
         if !untracked(|| plugin.ready()) {
             results.set(Results::Idle);
             return;
         }
+        // Searches outlive the page (it may be left mid-search); the
+        // newest one's answer is the one shown.
+        let mine = generation.with(|g| {
+            *g += 1;
+            *g
+        });
+        let current = move || generation.get() == mine;
         if liked {
             results.set(Results::Loading);
             if let Some(load) = plugin.library() {
-                spawn(async move {
-                    results.set(match load.await {
+                crate::ui::root::spawn_task(async move {
+                    let answer = match load.await {
                         Ok(t) => Results::Done(t),
                         Err(e) => Results::Failed(e),
-                    });
+                    };
+                    if current() {
+                        results.set(answer);
+                    }
                 });
             }
             return;
@@ -64,12 +113,18 @@ pub fn page() -> impl IntoElement {
             return;
         }
         results.set(Results::Loading);
-        spawn(async move {
+        crate::ui::root::spawn_task(async move {
             timer(Duration::from_millis(350)).await;
-            results.set(match plugin.search(q).await {
+            if !current() {
+                return;
+            }
+            let answer = match plugin.search(q).await {
                 Ok(t) => Results::Done(t),
                 Err(e) => Results::Failed(e),
-            });
+            };
+            if current() {
+                results.set(answer);
+            }
         });
     });
     let options = plugins::all()

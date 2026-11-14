@@ -257,9 +257,11 @@ fn sign_in_window(st: Store) -> impl IntoElement {
             st.outcome.set(Some(outcome));
         }
     };
+    let title = t!("webapp.sign_in_title", name = app.name);
+    let adopting = stored(false);
     os_window()
         .id(format!("sign-in-{}", app.id))
-        .title(t!("webapp.sign_in_title", name = app.name))
+        .title(title.clone())
         .default_size(size(px(480.0), px(720.0)))
         .default_position(WindowPosition::Center)
         .on_open_change(move |change| {
@@ -268,14 +270,26 @@ fn sign_in_window(st: Store) -> impl IntoElement {
             }
         })
         .content(move || {
+            let title = title.clone();
+            // A clean slate each time: no account remembered from a last try.
             web_view(app.sign_in.to_owned())
-                .incognito(false)
+                .incognito(true)
                 .user_agent(SAFARI.to_owned())
                 .size_full()
                 .on_navigation_state_change(move |nav: &WebNavigation| {
                     let signing_page = nav.url.contains("login") || nav.url.contains("signin") || nav.url.contains("ServiceLogin");
-                    if !nav.loading && nav.url.starts_with(app.done_prefix) && !signing_page {
-                        finish(Ok(()));
+                    if !nav.loading && nav.url.starts_with(app.done_prefix) && !signing_page && !adopting.replace(true) {
+                        // Signed in: the session goes to the hidden pages.
+                        let title = title.clone();
+                        crate::ui::root::spawn_task(async move {
+                            #[cfg(target_os = "macos")]
+                            if !cookies::adopt(title).await {
+                                log::warn!("sign-in: could not copy the session");
+                            }
+                            #[cfg(not(target_os = "macos"))]
+                            let _ = title;
+                            finish(Ok(()));
+                        });
                     }
                 })
         })
@@ -285,6 +299,101 @@ fn sign_in_window(st: Store) -> impl IntoElement {
 #[cfg(target_arch = "wasm32")]
 fn sign_in_window(_st: Store) -> impl IntoElement {
     view()
+}
+
+/// Copying a sign-in's cookies (macOS): the sign-in window starts with no
+/// website data of its own, every time; once the user is in, its cookies
+/// go to the data the hidden pages share.
+#[cfg(target_os = "macos")]
+pub(crate) mod cookies {
+    use std::{
+        ptr::NonNull,
+        sync::{Arc, Mutex},
+        time::Duration,
+    };
+
+    use block2::RcBlock;
+    use nsh_core::prelude::*;
+    use objc2::{
+        msg_send,
+        rc::Retained,
+        runtime::{AnyClass, AnyObject},
+    };
+    use objc2_foundation::{NSArray, NSString};
+
+    /// The web view inside `view`.
+    unsafe fn find_web(view: &AnyObject, class: &AnyClass) -> Option<Retained<AnyObject>> {
+        let is: bool = unsafe { msg_send![view, isKindOfClass: class] };
+        if is {
+            return unsafe { Retained::retain(view as *const AnyObject as *mut AnyObject) };
+        }
+        let subviews: Option<Retained<NSArray<AnyObject>>> = unsafe { msg_send![view, subviews] };
+        for sub in subviews?.iter() {
+            if let Some(web) = unsafe { find_web(&sub, class) } {
+                return Some(web);
+            }
+        }
+        None
+    }
+
+    unsafe fn start(title: &str, done: Arc<Mutex<Option<bool>>>) {
+        let fail = |done: &Arc<Mutex<Option<bool>>>| {
+            if let Ok(mut d) = done.lock() {
+                *d = Some(false);
+            }
+        };
+        let (Some(app_class), Some(web_class), Some(store_class)) =
+            (AnyClass::get(c"NSApplication"), AnyClass::get(c"WKWebView"), AnyClass::get(c"WKWebsiteDataStore"))
+        else {
+            return fail(&done);
+        };
+        let app: Option<Retained<AnyObject>> = unsafe { msg_send![app_class, sharedApplication] };
+        let Some(app) = app else { return fail(&done) };
+        let windows: Option<Retained<NSArray<AnyObject>>> = unsafe { msg_send![&app, windows] };
+        let mut web = None;
+        for window in windows.into_iter().flat_map(|w| w.to_vec()) {
+            let name: Option<Retained<NSString>> = unsafe { msg_send![&window, title] };
+            if name.is_some_and(|n| n.to_string() == title) {
+                let content: Option<Retained<AnyObject>> = unsafe { msg_send![&window, contentView] };
+                web = content.and_then(|c| unsafe { find_web(&c, web_class) });
+                break;
+            }
+        }
+        let Some(web) = web else { return fail(&done) };
+        let config: Option<Retained<AnyObject>> = unsafe { msg_send![&web, configuration] };
+        let Some(config) = config else { return fail(&done) };
+        let source: Option<Retained<AnyObject>> = unsafe { msg_send![&config, websiteDataStore] };
+        let source: Option<Retained<AnyObject>> = source.and_then(|s| unsafe { msg_send![&s, httpCookieStore] });
+        let shared: Option<Retained<AnyObject>> = unsafe { msg_send![store_class, defaultDataStore] };
+        let target: Option<Retained<AnyObject>> = shared.and_then(|s| unsafe { msg_send![&s, httpCookieStore] });
+        let (Some(source), Some(target)) = (source, target) else { return fail(&done) };
+        let block = RcBlock::new(move |cookies: NonNull<NSArray<AnyObject>>| {
+            let cookies = unsafe { cookies.as_ref() };
+            for cookie in cookies.iter() {
+                let _: () = unsafe { msg_send![&target, setCookie: &*cookie, completionHandler: std::ptr::null::<AnyObject>()] };
+            }
+            if let Ok(mut d) = done.lock() {
+                *d = Some(true);
+            }
+        });
+        let _: () = unsafe { msg_send![&source, getAllCookies: &*block] };
+    }
+
+    /// Copies the cookies of the web view in the window titled `title`.
+    pub async fn adopt(title: String) -> bool {
+        let done = Arc::new(Mutex::new(None));
+        let watch = done.clone();
+        let _ = run_on_main_thread(move || unsafe { start(&title, done) });
+        for _ in 0..100 {
+            if let Some(ok) = watch.lock().ok().and_then(|d| *d) {
+                // The store sets them a moment later.
+                timer(Duration::from_millis(600)).await;
+                return ok;
+            }
+            timer(Duration::from_millis(100)).await;
+        }
+        false
+    }
 }
 
 /// Polls `check` in `app`'s page until it says yes, for up to `seconds`.
