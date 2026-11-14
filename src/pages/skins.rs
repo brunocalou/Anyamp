@@ -79,7 +79,9 @@ fn skin_card(entry: skins::Installed, index: usize) -> impl IntoElement {
                 .items_center()
                 .justify_center()
                 .child(dynamic(move || match skins::preview(&preview_id) {
-                    Some(src) => image(src).w(px(270.0)).h(px(114.0)).into_element(),
+                    // Fitted, not stretched: modern skins come in any shape.
+                    Some(Some(src)) => image(src).w(px(270.0)).h(px(114.0)).object_fit(ResizeMode::Contain).into_element(),
+                    Some(None) => icon(Icon::Palette, 28.0).text_color(move || tokens::muted_foreground()).into_element(),
                     None => spinner(18.0).into_element(),
                 })),
         )

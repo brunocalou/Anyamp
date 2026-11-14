@@ -245,7 +245,7 @@ struct Store {
     installed: Signal<Vec<Installed>>,
     active: Signal<Option<Rc<Skin>>>,
     modern: Signal<Option<Rc<ModernSkin>>>,
-    previews: Signal<HashMap<String, ImageSrc>>,
+    previews: Signal<HashMap<String, Option<ImageSrc>>>,
     busy: Signal<bool>,
 }
 
@@ -302,8 +302,16 @@ fn is_modern(id: &str) -> bool {
     id.to_ascii_lowercase().ends_with(".wal")
 }
 
-/// A modern skin's picture: its `screenshot`, if it ships one.
+/// A modern skin's picture: its `screenshot` if it ships one, else its
+/// main window drawn from the skin.
 fn modern_preview(bytes: &[u8]) -> Option<wsz::Pixels> {
+    shipped_screenshot(bytes).or_else(|| {
+        let p = crate::wal::render::preview(bytes)?;
+        Some(wsz::Pixels { width: p.w, height: p.h, data: p.data.into() })
+    })
+}
+
+fn shipped_screenshot(bytes: &[u8]) -> Option<wsz::Pixels> {
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).ok()?;
     let name = zip.file_names().find(|n| {
         let l = n.to_ascii_lowercase();
@@ -320,8 +328,9 @@ pub fn busy() -> bool {
     store().busy.get()
 }
 
-/// A skin's preview picture, once made (tracked).
-pub fn preview(id: &str) -> Option<ImageSrc> {
+/// A skin's preview (tracked): `None` while it is being made, then the
+/// picture, or `Some(None)` when there is none to show.
+pub fn preview(id: &str) -> Option<Option<ImageSrc>> {
     store().previews.with(|p| p.get(id).cloned())
 }
 
@@ -341,14 +350,17 @@ pub async fn refresh() {
         if s.previews.with_untracked(|p| p.contains_key(&id)) {
             continue;
         }
-        let Ok(bytes) = blobs::get("Skins", &id).await else { continue };
-        let modern = is_modern(&id);
-        let made = decode_off_thread(move || if modern { modern_preview(&bytes) } else { wsz::preview(&bytes) }).await.flatten();
-        if let Some(p) = made {
-            s.previews.update(|map| {
-                map.insert(id.clone(), src(&p));
-            });
-        }
+        let made = match blobs::get("Skins", &id).await {
+            Ok(bytes) => {
+                let modern = is_modern(&id);
+                decode_off_thread(move || if modern { modern_preview(&bytes) } else { wsz::preview(&bytes) }).await.flatten()
+            }
+            Err(_) => None,
+        };
+        // Made or not, it is done: the card stops waiting for it.
+        s.previews.update(|map| {
+            map.insert(id.clone(), made.as_ref().map(src));
+        });
     }
 }
 

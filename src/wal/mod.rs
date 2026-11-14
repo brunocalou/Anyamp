@@ -5,5 +5,6 @@ pub mod archive;
 pub mod engine;
 pub mod maki;
 pub mod model;
+pub mod render;
 pub mod system;
 pub mod xml;

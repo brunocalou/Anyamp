@@ -73,6 +73,39 @@ impl Rgba {
         }
     }
 
+    /// The image stretched to `w`×`h` (nearest pixel).
+    pub fn scaled(&self, w: u32, h: u32) -> Rgba {
+        if w == self.w && h == self.h {
+            return self.clone();
+        }
+        let mut out = Rgba::new(w, h);
+        if self.w == 0 || self.h == 0 {
+            return out;
+        }
+        for y in 0..h {
+            let sy = (y as u64 * self.h as u64 / h.max(1) as u64) as u32;
+            for x in 0..w {
+                let sx = (x as u64 * self.w as u64 / w.max(1) as u64) as u32;
+                let p = self.get(sx, sy);
+                let i = ((y * w + x) * 4) as usize;
+                out.data[i..i + 4].copy_from_slice(&p);
+            }
+        }
+        out
+    }
+
+    /// Draws `src` at (`x`, `y`) over this image at `opacity` (0..1).
+    pub fn blend_with(&mut self, src: &Rgba, x: i32, y: i32, opacity: f32) {
+        if opacity >= 0.999 {
+            return self.blend(src, x, y);
+        }
+        let mut faded = src.clone();
+        for a in faded.data.iter_mut().skip(3).step_by(4) {
+            *a = (*a as f32 * opacity.clamp(0.0, 1.0)) as u8;
+        }
+        self.blend(&faded, x, y);
+    }
+
     /// The image repeated to fill `w`×`h`.
     pub fn tiled(&self, w: u32, h: u32) -> Rgba {
         let mut out = Rgba::new(w, h);

@@ -299,6 +299,23 @@ fn probe() {
     let Ok(spec) = std::env::var("ANYAMP_PROBE") else { return };
     for item in spec.split(',') {
         let Some((id, query)) = item.split_once(':') else { continue };
+        if id == "route" {
+            // `route:skins` (or sources, queue, library, search): opens that page.
+            let page = query.to_owned();
+            crate::ui::root::spawn_task(async move {
+                timer(std::time::Duration::from_secs(2)).await;
+                use crate::shell::{Route, go};
+                go(match page.as_str() {
+                    "skins" => Route::Skins,
+                    "sources" => Route::Sources,
+                    "queue" => Route::Queue,
+                    "library" => Route::Library,
+                    "search" => Route::Search,
+                    _ => Route::Home,
+                });
+            });
+            continue;
+        }
         if id == "nowplaying" {
             // `nowplaying:<seconds>`: opens Now Playing, closes it after that long.
             let secs: u64 = query.parse().unwrap_or(3);
