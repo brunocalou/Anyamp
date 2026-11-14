@@ -1,0 +1,333 @@
+//! A session plays one track with its plugin's engine, takes the player's
+//! commands, and reports status and position. The host starts one per
+//! track; starting the next drops the last (its audio player closes when
+//! dropped).
+
+use std::{
+    cell::Cell,
+    future::{Future, poll_fn},
+    task::Poll,
+    time::Duration,
+};
+
+use nsh_core::prelude::*;
+
+use super::{Command, Embed, Status, poll_command};
+use crate::{
+    model::Track,
+    plugins::{self, Engine, Plugin, RemoteCommand},
+};
+
+thread_local! {
+    /// When the embedded player's bridge last reported (ms), and for which
+    /// session: the web cannot run the bridge in another site's frame, so
+    /// a session without reports keeps time itself.
+    static BRIDGE: Cell<(u64, u64)> = const { Cell::new((0, 0)) };
+}
+
+fn now_ms() -> u64 {
+    nsh_core::time::unix_ms() as u64
+}
+
+/// The bridge of session `session` reported.
+pub(crate) fn bridge_reported(session: u64) {
+    BRIDGE.with(|b| b.set((session, now_ms())));
+}
+
+fn bridge_alive(session: u64) -> bool {
+    BRIDGE.with(|b| {
+        let (s, at) = b.get();
+        s == session && now_ms().saturating_sub(at) < 3000
+    })
+}
+
+/// The next command, or `None` after `timeout`.
+async fn command_or(timeout: Duration) -> Option<Command> {
+    let mut waiting = Box::pin(timer(timeout));
+    poll_fn(|cx| {
+        if let Poll::Ready(command) = poll_command(cx) {
+            return Poll::Ready(Some(command));
+        }
+        waiting.as_mut().poll(cx).map(|_| None)
+    })
+    .await
+}
+
+/// Plays `track` until it ends, fails, or the session is dropped.
+pub(crate) async fn run(track: Track, session: u64) {
+    let Some(plugin) = plugins::by_id(&track.source) else {
+        super::report_error(t!("player.unknown_source", source = track.source));
+        return;
+    };
+    if !plugin.ready() {
+        super::report_error(t!("player.plugin_not_ready", name = plugin.name()));
+        return;
+    }
+    match plugin.engine() {
+        Engine::Audio => audio(plugin, track).await,
+        Engine::Embed => embedded(plugin, track, session).await,
+        Engine::Remote => remote(plugin, track).await,
+    }
+}
+
+/// Lets a `blob:` URL go when the session does.
+struct BlobGuard(String);
+
+impl Drop for BlobGuard {
+    fn drop(&mut self) {
+        #[cfg(target_arch = "wasm32")]
+        if self.0.starts_with("blob:") {
+            crate::web::revoke(&self.0);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = &self.0;
+    }
+}
+
+/// Stops the engine when the session goes (a newer one keeps it).
+struct EngineGuard(u64);
+
+impl Drop for EngineGuard {
+    fn drop(&mut self) {
+        crate::audio::stop_if(self.0);
+    }
+}
+
+async fn audio(plugin: &'static dyn Plugin, track: Track) {
+    let src = match plugin.stream(&track).await {
+        Ok(src) => src,
+        Err(e) => return super::report_error(e),
+    };
+    let _guard = BlobGuard(src.clone());
+    if track.is_video() {
+        return video(src).await;
+    }
+    if crate::audio::plays(&src) {
+        return engine(&src).await;
+    }
+    let mut settings = nsh_core::audio::PlayerSettings::default();
+    settings.volume = untracked(super::volume);
+    let mut player = audio_player(&src, settings);
+    player.play();
+    enum Next {
+        Command(Command),
+        Event(Option<nsh_core::audio::AudioEvent>),
+    }
+    loop {
+        let next = poll_fn(|cx| {
+            if let Poll::Ready(command) = poll_command(cx) {
+                return Poll::Ready(Next::Command(command));
+            }
+            player.poll_next(cx).map(Next::Event)
+        })
+        .await;
+        use nsh_core::audio::AudioEvent as E;
+        match next {
+            Next::Command(Command::Pause) => player.pause(),
+            Next::Command(Command::Resume) => player.play(),
+            Next::Command(Command::Seek(ms)) => player.seek(Duration::from_millis(ms)),
+            Next::Command(Command::Volume(v)) => {
+                let mut s = player.settings();
+                s.volume = v;
+                player.set_settings(s);
+            }
+            Next::Event(None) => break,
+            Next::Event(Some(event)) => match event {
+                E::Load { duration } => {
+                    super::report_position(super::position_untracked(), duration.map(|d| d.as_millis() as u64))
+                }
+                E::Playing => super::report_status(Status::Playing),
+                E::Paused => super::report_status(Status::Paused),
+                E::Progress { position, duration } => super::report_position(
+                    position.as_millis() as u64,
+                    duration.map(|d| d.as_millis() as u64),
+                ),
+                E::Buffer { buffering } => {
+                    super::report_status(if buffering { Status::Loading } else { Status::Playing })
+                }
+                E::Ended => {
+                    super::report_ended();
+                    break;
+                }
+                E::Failed { message, .. } => {
+                    super::report_error(t!("player.failed", reason = message));
+                    break;
+                }
+                _ => {}
+            },
+        }
+    }
+}
+
+/// The two message forms an embedded player takes: the bridge's (the
+/// desktops, where the app runs a script in the page) and YouTube's own
+/// iframe API (the web).
+fn post(command: &str, value: Option<f64>, youtube: (&str, String)) {
+    let web = super::web_ref();
+    let ours = match value {
+        Some(v) => format!(r#"{{"anyamp":"{command}","value":{v}}}"#),
+        None => format!(r#"{{"anyamp":"{command}"}}"#),
+    };
+    web.post_message(ours);
+    web.post_message(format!(r#"{{"event":"command","func":"{}","args":{}}}"#, youtube.0, youtube.1));
+}
+
+async fn embedded(plugin: &'static dyn Plugin, track: Track, session: u64) {
+    let Some(url) = plugin.embed_url(&track) else {
+        return super::report_error(t!("player.cannot_play"));
+    };
+    super::set_embed(Some(Embed { url, script: plugin.embed_script(), session }));
+    let started = now_ms();
+    let mut last = now_ms();
+    loop {
+        let command = command_or(Duration::from_millis(500)).await;
+        let bridged = bridge_alive(session);
+        match command {
+            Some(Command::Pause) => {
+                post("pause", None, ("pauseVideo", "[]".into()));
+                if !bridged {
+                    super::report_status(Status::Paused);
+                }
+            }
+            Some(Command::Resume) => {
+                post("play", None, ("playVideo", "[]".into()));
+                if !bridged {
+                    super::report_status(Status::Playing);
+                }
+            }
+            Some(Command::Seek(ms)) => {
+                post("seek", Some(ms as f64), ("seekTo", format!("[{},true]", ms as f64 / 1000.0)));
+            }
+            Some(Command::Volume(v)) => {
+                post("volume", Some(v as f64), ("setVolume", format!("[{}]", (v * 100.0).round())));
+            }
+            None => {}
+        }
+        // Without the bridge, keep time: the player autoplays.
+        let now = now_ms();
+        if !bridged {
+            let status = super::status_untracked();
+            if status == Status::Loading && now - started > 2500 {
+                super::report_status(Status::Playing);
+            }
+            if status == Status::Playing {
+                let position = super::position_untracked() + (now - last);
+                super::report_position(position, None);
+                if super::duration_untracked().is_some_and(|d| position >= d) {
+                    super::report_ended();
+                    return;
+                }
+            }
+        }
+        last = now;
+    }
+}
+
+async fn remote(plugin: &'static dyn Plugin, track: Track) {
+    if let Err(e) = plugin.remote(RemoteCommand::Play(track)).await {
+        return super::report_error(e);
+    }
+    super::report_status(Status::Playing);
+    let _ = plugin.remote(RemoteCommand::Volume(untracked(super::volume))).await;
+    let mut seen_playing = false;
+    loop {
+        let result = match command_or(Duration::from_millis(1500)).await {
+            Some(Command::Pause) => {
+                super::report_status(Status::Paused);
+                plugin.remote(RemoteCommand::Pause).await
+            }
+            Some(Command::Resume) => {
+                super::report_status(Status::Playing);
+                plugin.remote(RemoteCommand::Resume).await
+            }
+            Some(Command::Seek(ms)) => plugin.remote(RemoteCommand::Seek(ms)).await,
+            Some(Command::Volume(v)) => plugin.remote(RemoteCommand::Volume(v)).await,
+            None => plugin.remote(RemoteCommand::Poll).await,
+        };
+        match result {
+            Ok(Some(state)) => {
+                super::report_position(state.position_ms, state.duration_ms);
+                if state.playing {
+                    seen_playing = true;
+                    super::report_status(Status::Playing);
+                } else if seen_playing && super::status_untracked() == Status::Playing {
+                    let near_end = state
+                        .duration_ms
+                        .is_some_and(|d| state.position_ms == 0 || state.position_ms + 2500 >= d);
+                    if near_end || state.ended {
+                        super::report_ended();
+                        return;
+                    }
+                    super::report_status(Status::Paused);
+                }
+            }
+            Ok(None) => {}
+            Err(e) => crate::ui::toast::error(e),
+        }
+    }
+}
+
+/// Plays `src` with Anyamp's own engine (equalizer, balance, analysis),
+/// taking commands and reporting what the engine says.
+async fn engine(src: &str) {
+    use crate::audio;
+    let _engine = EngineGuard(audio::open(src));
+    let mut started = false;
+    loop {
+        match command_or(Duration::from_millis(120)).await {
+            Some(Command::Pause) => audio::pause(),
+            Some(Command::Resume) => audio::play(),
+            Some(Command::Seek(ms)) => audio::seek(ms),
+            // Volume reaches the engine with the other settings.
+            Some(Command::Volume(_)) | None => {}
+        }
+        let Some(state) = audio::state() else { continue };
+        if let Some(error) = state.error {
+            return super::report_error(t!("player.failed", reason = error));
+        }
+        if state.ended {
+            super::report_ended();
+            return;
+        }
+        if !started && state.sample_rate > 0 {
+            started = true;
+            super::report_media(super::Media {
+                kbps: state.kbps,
+                sample_rate: state.sample_rate,
+                channels: state.channels,
+                processed: true,
+            });
+        }
+        super::report_position(state.position_ms, state.duration_ms);
+        super::report_status(if state.playing { Status::Playing } else if started { Status::Paused } else { Status::Loading });
+    }
+}
+
+/// Plays a video file in the video view: the view's element plays it and
+/// reports progress and its end; the session pauses, resumes and seeks it.
+async fn video(src: String) {
+    let session = untracked(|| super::session_signal().get());
+    super::set_video(Some(super::VideoSession { src, session }));
+    let paused = super::video_paused();
+    struct Clear;
+    impl Drop for Clear {
+        fn drop(&mut self) {
+            super::set_video(None);
+        }
+    }
+    let _clear = Clear;
+    loop {
+        match command_or(Duration::from_millis(500)).await {
+            Some(Command::Pause) => {
+                paused.set(true);
+                super::report_status(Status::Paused);
+            }
+            Some(Command::Resume) => {
+                paused.set(false);
+                super::report_status(Status::Playing);
+            }
+            Some(Command::Seek(ms)) => super::video_ref().seek(ms as f64 / 1000.0),
+            Some(Command::Volume(_)) | None => {}
+        }
+    }
+}

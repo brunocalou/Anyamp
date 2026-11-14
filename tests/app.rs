@@ -1,0 +1,137 @@
+//! The app's flows on the real engine, headless, at desktop size.
+
+use nsh_engine::{EngineConfig, Points, Root, Size};
+use nsh_testing::{Headless, MemoryStorage};
+
+/// The app's `locales/` files as the build compiles them: flat keys by
+/// language.
+fn translations() -> String {
+    fn flat(prefix: &str, value: &serde_json::Value, out: &mut serde_json::Map<String, serde_json::Value>) {
+        match value {
+            serde_json::Value::Object(map) => {
+                for (k, v) in map {
+                    let key = if prefix.is_empty() { k.clone() } else { format!("{prefix}.{k}") };
+                    flat(&key, v, out);
+                }
+            }
+            other => {
+                out.insert(prefix.to_owned(), other.clone());
+            }
+        }
+    }
+    let mut all = serde_json::Map::new();
+    for (tag, file) in [("en", "locales/en.json"), ("pt-BR", "locales/pt-BR.json")] {
+        let value: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+        let mut out = serde_json::Map::new();
+        flat("", &value, &mut out);
+        all.insert(tag.to_owned(), serde_json::Value::Object(out));
+    }
+    serde_json::Value::Object(all).to_string()
+}
+
+fn start() -> Headless {
+    let root = Root::of::<nsh_app_anyamp::App>().translations_json(&translations());
+    let mut app = Headless::start(EngineConfig {
+        viewport: Size::new(Points(1280.0), Points(820.0)),
+        storage: Some(MemoryStorage::new([])),
+        ..EngineConfig::new(root)
+    })
+    .unwrap();
+    app.wait_for("All your music. Every source. One player.").unwrap();
+    app
+}
+
+#[test]
+fn home_shows_and_the_library_starts_empty() -> Result<(), String> {
+    let mut app = start();
+    app.press("label:Library")?;
+    app.wait_for("Nothing here yet")?;
+    Ok(())
+}
+
+#[test]
+fn a_new_playlist_opens_and_can_be_found() -> Result<(), String> {
+    let mut app = start();
+    app.press("label:New playlist")?;
+    app.wait_for("PLAYLIST")?;
+    app.wait_for("This playlist is empty")?;
+    Ok(())
+}
+
+#[test]
+fn the_language_changes_to_portuguese() -> Result<(), String> {
+    let mut app = start();
+    app.press("label:Settings")?;
+    app.wait_for("Make Anyamp yours.")?;
+    app.press("text:Português (Brasil)")?;
+    app.wait_for("Deixe o Anyamp do seu jeito.")?;
+    Ok(())
+}
+
+#[test]
+fn sources_list_every_plugin() -> Result<(), String> {
+    let mut app = start();
+    app.press("label:Sources")?;
+    app.wait_for("Search Spotify and play on your devices.")?;
+    app.wait_for("Search YouTube and play music videos.")?;
+    app.wait_for("Songs and folders on this device.")?;
+    Ok(())
+}
+
+#[test]
+fn the_player_switch_selects_winamp() -> Result<(), String> {
+    let mut app = start();
+    app.press("text:Winamp")?;
+    // The Winamp player opens a window of its own; the switch shows it chosen.
+    app.wait_for("role:tab[Winamp]")?;
+    assert!(app.screen().selected("role:tab[Winamp]")?);
+    Ok(())
+}
+
+/// The app with three tracks in its library.
+fn start_with_tracks() -> Headless {
+    let tracks = serde_json::json!([
+        {"id": "local:a", "source": "local", "title": "Alpha", "locator": "/a.mp3"},
+        {"id": "local:b", "source": "local", "title": "Bravo", "locator": "/b.mp3"},
+        {"id": "local:c", "source": "local", "title": "Charlie", "locator": "/c.mp3"}
+    ]);
+    let root = Root::of::<nsh_app_anyamp::App>().translations_json(&translations());
+    let mut app = Headless::start(EngineConfig {
+        viewport: Size::new(Points(1280.0), Points(820.0)),
+        storage: Some(MemoryStorage::new([("anyamp.library".to_owned(), tracks.to_string())])),
+        ..EngineConfig::new(root)
+    })
+    .unwrap();
+    app.wait_for("All your music. Every source. One player.").unwrap();
+    app.press("label:Library").unwrap();
+    app.wait_for("Bravo").unwrap();
+    app
+}
+
+#[test]
+fn select_mode_selects_all_and_none_from_the_bar() -> Result<(), String> {
+    let mut app = start_with_tracks();
+    app.press("text:Select")?;
+    app.wait_for("0 selected")?;
+    app.press("label:Select all")?;
+    app.wait_for("3 selected")?;
+    app.press("label:Select all")?;
+    app.wait_for("0 selected")?;
+    app.press("label:Bravo")?;
+    app.wait_for("1 selected")?;
+    Ok(())
+}
+
+#[test]
+fn selected_tracks_move_down_together() -> Result<(), String> {
+    let mut app = start_with_tracks();
+    app.press("text:Select")?;
+    app.press("label:Alpha")?;
+    app.wait_for("1 selected")?;
+    app.press("label:Move down")?;
+    // Alpha now follows Bravo: the first row reads Bravo.
+    let first = app.screen().texts().into_iter().position(|t| t == "Bravo");
+    let second = app.screen().texts().into_iter().position(|t| t == "Alpha");
+    assert!(first < second, "Bravo comes before Alpha after moving Alpha down");
+    Ok(())
+}

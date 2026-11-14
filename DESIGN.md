@@ -1,0 +1,68 @@
+# Anyamp design
+
+## Language
+
+Dark-first, quiet surfaces with one loud element per view: the brand gradient (violet → magenta → rose) on the
+primary action, the play button and the hero. Content (covers, titles) carries the rest. Light mode keeps the same
+hierarchy on a lavender-tinted white.
+
+- **Targets.** Desktop (macOS) and web in the desktop idiom: compact pointer controls (28–44 pt), hover on everything
+  pressable, visible focus rings, keyboard shortcuts. Web on a phone gets the tab bar.
+- **Tokens.** All colors come from `theme.json` (`cssVars`, light and dark) through `src/ui/tokens.rs`. Custom roles:
+  `brand-from/via/to`, `brand-foreground`, `glow`, `player`, `hover`, `pressed`, `scrim`, `success`, `warning`, and the
+  sources' brand colors `spotify`, `youtube`, `local`. Skin colors in the Winamp player are data, not tokens.
+- **Radii.** `radius-sm` 8 (controls, rows), `radius` 12 (toasts), `radius-lg` 18 (cards), `radius-xl` 24 (hero, panels).
+- **Type.** System font. Page titles 28/700 (−0.5 tracking), section titles 19/700, body 13–14, meta 12 muted.
+- **The `ui` layer** (`src/ui/`): `button` (Brand, Primary, Secondary, Ghost, Outline, Danger × Sm/Md/Lg; icon and
+  toggle variants), `controls` (text field, field, segmented control with one sliding selection, switch row, card,
+  badge, artwork, empty state, spinner, page header, separator), `slider`, `toast`, `icons`, `motion`, `tokens`.
+  Pages compose these and never style controls themselves.
+- **Winamp skins** dress the Winamp player only (main window and playlist editor). Every other surface keeps the
+  app's design.
+
+## Motion tokens (`src/ui/motion.rs`)
+
+| Token | Value | For |
+|---|---|---|
+| `INSTANT` | 120 ms | hover washes, color changes |
+| `FAST` | 180 ms | presses, control state |
+| `BASE` | 240 ms | sliding selection, glyph swaps, layout of the sidebar |
+| `SLOW` | 360 ms | page, panel, toast and popup entrances |
+| `SLOWER` | 500 ms | hero and cover entrances |
+| `settle()` | cubic-bezier(0.22, 1, 0.36, 1) | every press and entrance |
+| Waves | 40 ms apart, capped at 12 rows | lists and card grids |
+| Distances | 6–10 pt rows and cards, 16 pt the bar, 40 pt Now Playing | |
+
+Reduced motion: every `Motion` lands at its end without moving (NSH), looping animations (bars, cover breathing,
+marquee, visualizer, spinner) do not start, and press scales are off.
+
+## Motion inventory
+
+| Screen | Change | Motion |
+|---|---|---|
+| Shell | Page changes | Page rises 8 pt and fades in, `SLOW`, settle (sibling sections cross-fade) |
+| Shell | Sidebar narrows at < 980 pt | Width transitions, `BASE` |
+| Shell | Nav item hover / press | Wash `INSTANT`; press 0.98 |
+| Shell | Player mode switch | One sliding selection, `BASE`; Winamp window grows in from 0.92, `SLOW` |
+| Buttons | Hover / press / focus | Wash or opacity `FAST`; press 0.96 on settle; focus ring |
+| Toggles (shuffle, repeat) | On / off | Glyph color fades; the dot under it scales in, `BASE` |
+| Play button | Play ↔ pause | Glyph swap: shrinks to 0.6 and springs back (response 260 ms, damping 0.6) |
+| Player bar | Appears | Rises 16 pt, `SLOW` |
+| Sliders (seek, volume) | Drag | Thumb follows the pointer natively (pan values), 1:1; track thickens on hover |
+| Track lists | List opens | First 12 rows rise 6 pt in a 40 ms wave |
+| Track rows | Hover / current | Wash `INSTANT`; play overlay fades in; current row shows bouncing bars |
+| Track menu | Opens / closes | Grows from 0.96, slides 4 pt; leaves faster without overshoot |
+| Home | Hero, tiles, source cards | Hero grows from 0.97 `SLOWER`; tiles and cards rise in a wave; tile play button rises on hover |
+| Now Playing | Opens | Panel rises 40 pt `SLOW`; cover grows from 0.9 `SLOWER` (+80 ms); titles rise (+160 ms); queue slides 24 pt |
+| Now Playing | Playing | Cover breathes 1.0 ↔ 1.025 over 3.6 s; stops when paused |
+| Video window (YouTube) | Appears | Grows from 0.9, `SLOW`; close button fades in on hover |
+| Toasts | Arrive / leave | Grow from 0.94 and fade, `SLOW`; dismiss on timer |
+| Empty states | Appear | Rise 12 pt, `SLOW` |
+| Segmented control | Selection | One background slides to the option, `BASE`, settle |
+| Skins page | Cards | Rise in a wave; hover border to ring; active card border |
+| Winamp | Marquee | Scrolls a skin pixel at a time (stepped) when the title does not fit |
+| Winamp | Visualizer | 19 bars in the skin's colors loop at their own paces while playing; fall to rest on pause |
+| Winamp | Time | Digits blink every 500 ms while paused, as Winamp does |
+| Winamp | Buttons | Pressed sprite shows while pressed (the skin's own press state) |
+| Winamp | Shade | Height transitions to the title bar, `BASE` |
+| Loading | Search, skins | Spinner turns (900 ms linear loop) |

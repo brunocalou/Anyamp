@@ -1,0 +1,59 @@
+[package]
+name = "nsh-app-anyamp"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Anyamp: a music player for local files and any provider through plugins, with Winamp skins."
+
+[workspace]
+
+[dependencies]
+nsh-core = "0.5.0"
+nsh-base = "0.5.0"
+env_logger = "0.11"
+log = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Winamp skins: `.wsz` archives of BMP sprite sheets.
+zip = { version = "2", default-features = false, features = ["deflate"] }
+image = { version = "0.25", default-features = false, features = ["bmp", "png"] }
+# OAuth (PKCE) and secrets.
+sha2 = "0.10"
+base64 = "0.22"
+getrandom = { version = "0.2", features = ["js"] }
+urlencoding = "2"
+# Tags of local files.
+lofty = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["clock", "wasmbind"] }
+
+# The platform's secure store: Keychain on macOS, Credential Manager on
+# Windows, the Secret Service on Linux.
+# The audio engine on the desktops: decoding, then the equalizer, balance
+# and analysis before the output device.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+symphonia = { version = "0.5", features = ["all"] }
+cpal = "0.15"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+nsh-platform-macos = { version = "0.5.0", default-features = false, features = ["shader", "editor", "emoji-picker", "highlight", "math", "plot", "rich-editor", "term"] }
+keyring = { version = "3", features = ["apple-native"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+nsh-platform-linux = { version = "0.5.0", default-features = false, features = ["shader", "editor", "emoji-picker", "highlight", "math", "plot", "rich-editor", "term"] }
+keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+nsh-platform-windows = { version = "0.5.0", default-features = false, features = ["shader", "editor", "emoji-picker", "highlight", "math", "plot", "rich-editor", "term"] }
+keyring = { version = "3", features = ["windows-native"] }
+
+# The web: WebCrypto (a non-extractable key in IndexedDB) for secrets,
+# IndexedDB for skins and songs, blob URLs for playback.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = ["Window", "Url", "Blob", "BlobPropertyBag", "Location", "History", "Storage"] }
+
+[dev-dependencies]
+nsh-engine = "0.5.0"
+nsh-testing = { version = "0.5.0", features = ["live"] }

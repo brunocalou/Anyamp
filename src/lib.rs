@@ -1,0 +1,49 @@
+//! Anyamp: a music player for local files and any provider through plugins,
+//! with playlists, Winamp skins, themes and two languages. `nsh.json`
+//! `"root"` names [`App`].
+
+mod audio;
+mod blobs;
+mod library;
+mod model;
+mod order;
+mod pages;
+mod persist;
+mod player;
+mod plugins;
+mod secrets;
+mod settings;
+mod shell;
+mod skins;
+mod ui;
+#[cfg(target_arch = "wasm32")]
+mod web;
+mod windows;
+
+use nsh_core::prelude::*;
+
+/// The app's UI set (`nsh.json` `"rust"`).
+#[native_module("anyamp/native")]
+fn native(registry: &mut Registry) {
+    registry.register::<App>();
+}
+
+/// The app's root: the stores, the player's engine and the shell.
+#[component]
+pub fn App() -> impl IntoElement {
+    ui::root::init();
+    settings::init();
+    library::init();
+    plugins::init();
+    player::init();
+    skins::init();
+    shell::init();
+    windows::init();
+    view()
+        .flex_1()
+        .bg(move || ui::tokens::background())
+        .text_color(move || ui::tokens::foreground())
+        .child(shell::localized())
+        .child(player::host())
+        .child(ui::toast::host())
+}

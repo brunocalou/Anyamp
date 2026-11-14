@@ -1,0 +1,68 @@
+# Anyamp
+
+A music player for local files and any provider through plugins, with playlists, classic Winamp skins,
+system/light/dark themes and English / Brazilian Portuguese. Built in Rust with
+[Native Shell (NSH)](https://github.com/longbridge/nsh): native AppKit on macOS, HTML on the web.
+
+## Run
+
+```sh
+nsh run                 # macOS window
+nsh run --target web    # in the browser (needs `llvm-ar` on PATH: export PATH="/opt/homebrew/opt/llvm/bin:$PATH")
+cargo test              # unit tests and headless UI flows
+nsh package --target macos   # .app in .nsh/out
+nsh package --target web     # static site in .nsh/out
+```
+
+## What's inside
+
+| Area | Where |
+|---|---|
+| Plugins (sources) | `src/plugins/`: `Plugin` trait; `local`, `spotify`, `youtube`. Add a provider by implementing `Plugin` and listing it in `plugins::all()` |
+| Secrets | `src/secrets.rs`: macOS Keychain (`keyring`), Windows Credential Manager, Linux Secret Service; web: AES-GCM in IndexedDB under a non-extractable WebCrypto key |
+| OAuth | `src/plugins/oauth.rs`: PKCE; loopback redirect `http://127.0.0.1:43821/callback` on desktop, the app's page on the web |
+| Player | `src/player/`: queue, shuffle/repeat, one session per track on the plugin's engine (audio player, embedded web player, remote device) |
+| Library & playlists | `src/library.rs`, persisted in NSH storage |
+| Winamp skins | `src/skins/`: `.wsz` parsing, sprites, install/activate/delete; files copied to `<app data>/Skins/` (web: IndexedDB) |
+| UI layer | `src/ui/`: tokens, motion, icons, buttons, controls, slider, toasts |
+| Pages | `src/pages/`: home, search, library, playlist, sources, skins, settings, modern player bar, Now Playing, Winamp player |
+| i18n | `locales/en.json`, `locales/pt-BR.json` |
+| Theme | `theme.json` (light and dark tokens) |
+| Design | `DESIGN.md` (standards, motion inventory) |
+
+## Sources
+
+- **Local files**: add songs or folders (tags and covers are read with `lofty`). On the web, files are copied into the
+  browser's IndexedDB.
+- **Spotify**: create an app at developer.spotify.com, add the redirect URI shown in Sources
+  (`http://127.0.0.1:43821/callback` on macOS, the page's address on the web), paste the client ID, sign in. Spotify
+  does not give apps audio streams: Anyamp plays through **Spotify Connect** on one of your devices (Premium needed) and
+  drives it with its own controls.
+- **YouTube**: paste a YouTube Data API v3 key. Videos play in YouTube's embedded player, shown in a small video
+  window (YouTube's terms require it visible).
+
+## Winamp skins
+
+Install `.wsz` files from Skins → *Install skin…* or by dropping them on the window. Switch players with the
+Modern / Winamp control in the sidebar, the bolt button in the player bar, or ⌘⇧W. The skin dresses only the player.
+
+On macOS the Winamp player is a window of its own with no system frame: the skin is the frame, shaped by the skin's
+`region.txt`, moved by its title bars, kept where you leave it. On the web it floats over the page. It has the classic
+main window, equalizer and playlist editor, docked, and every classic control works:
+
+- **Main window:** transport, eject (open files), position, volume, balance, shuffle, repeat, EQ/PL toggles, time
+  (click for remaining), kbps/kHz and mono/stereo from the file, scrolling title, visualizer (click: spectrum →
+  oscilloscope → off), window shade (button or double-click the title bar), minimize, close (back to modern).
+- **Clutterbar:** O options menu, A always on top, I file info, D double size, V visualization menu.
+- **Equalizer:** on, auto (remembers settings per track), presets (Winamp's built-in ones), preamp, 10 bands
+  (60 Hz–16 kHz), +12/0/−12 dB shortcuts, the curve graph, window shade with volume and balance.
+- **Playlist editor:** the queue, click/shift/⌘ selection, double-click to play, wheel and scroll bar, running time,
+  mini transport, resize corner, window shade, and the skin's own Add / Remove / Select / Misc / List popout menus.
+
+The equalizer, balance and visualizer act on Anyamp's own audio engine (`src/audio/`): on macOS a decode thread
+(symphonia) feeds the output device (cpal) through the preamp, ten filters, balance and volume, with an FFT for the
+spectrum; on the web the same chain is a Web Audio graph. Spotify (Spotify Connect) and YouTube (its embedded player)
+play outside the app, so the equalizer cannot reach them and their visualizer moves on its own.
+
+Not supported: modern skins (`.wal`, XML + MAKI scripts) are refused with a message, and a skin's custom mouse
+cursors (`.cur`) are ignored because NSH has no custom cursors.

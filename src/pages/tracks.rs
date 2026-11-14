@@ -1,0 +1,631 @@
+//! The track list every page shares: a virtualized list with the current
+//! track marked, a press to play, a menu of what else a track can do, and,
+//! where the list has an order of its own, rows dragged by their handle.
+//! A select mode (the Select button, or a ⌘/⇧-click) selects rows as a
+//! file manager does: a click selects one, ⌘-click adds or takes one,
+//! ⇧-click a range, ⌘A all; a bar over the list acts on the selection.
+
+use std::{collections::BTreeSet, rc::Rc};
+
+use nsh_base::{alert_dialog, button as base_button, menu, menu_item, menu_separator};
+use nsh_core::prelude::*;
+
+use crate::{
+    library,
+    model::{Track, format_time},
+    order, player, plugins,
+    ui::{
+        button::{Size, Variant, button, icon_button},
+        controls::{Tri, artwork, badge, check_box, tri_checkbox},
+        icons::{Icon, icon},
+        motion, toast, tokens,
+    },
+};
+
+/// The height of a row, which a drag counts in.
+const ROW: f32 = 56.0;
+
+/// Where a list is, for the actions its menu offers.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Context {
+    Library,
+    /// Results of a provider: tracks may not be in the library yet.
+    Results,
+    Playlist(String),
+}
+
+impl Context {
+    /// Whether its order is the user's (and rows can be dragged).
+    fn reorders(&self) -> bool {
+        !matches!(self, Context::Results)
+    }
+
+    /// Puts the list's tracks in a new order.
+    fn apply_order(&self, new_order: &[String]) {
+        match self {
+            Context::Library => library::reorder_tracks(new_order),
+            Context::Playlist(id) => library::reorder_playlist(id, new_order),
+            Context::Results => {}
+        }
+    }
+}
+
+/// A list's selection: whether select mode is on, the selected tracks (by
+/// id, so it survives reordering) and where a ⇧-click range starts.
+#[derive(Clone, Copy)]
+pub struct Selection {
+    pub active: Signal<bool>,
+    pub ids: Signal<BTreeSet<String>>,
+    anchor: Stored<Option<String>>,
+}
+
+impl Selection {
+    /// A selection, with ⌘A (select all) and Escape (leave select mode) for
+    /// `tracks` while its page shows.
+    pub fn new(tracks: Memo<Vec<Track>>) -> Self {
+        let s = Self { active: signal(false), ids: signal(BTreeSet::new()), anchor: stored(None) };
+        if is_desktop() {
+            on_key("mod+a", move |_| {
+                s.active.set(true);
+                s.all(tracks);
+            });
+            on_key("escape", move |_| s.leave());
+        }
+        s
+    }
+
+    pub fn leave(&self) {
+        batch(|| {
+            self.active.set(false);
+            self.ids.set(BTreeSet::new());
+        });
+    }
+
+    fn all(&self, tracks: Memo<Vec<Track>>) {
+        self.ids.set(tracks.with_untracked(|t| t.iter().map(|t| t.id.clone()).collect()));
+    }
+
+    /// How much of `tracks` is selected (tracked).
+    pub fn tri(&self, tracks: Memo<Vec<Track>>) -> Tri {
+        let n = tracks.with(|t| t.iter().filter(|t| self.ids.with(|ids| ids.contains(&t.id))).count());
+        match n {
+            0 => Tri::None,
+            n if n == tracks.with(Vec::len) => Tri::All,
+            _ => Tri::Some,
+        }
+    }
+
+    /// A press on a row: one, ⌘ toggles, ⇧ a range from the last press.
+    fn press(&self, tracks: Memo<Vec<Track>>, id: &str, toggle: bool, range: bool) {
+        let anchor = self.anchor.get().filter(|_| range);
+        self.ids.update(|ids| match anchor {
+            Some(a) => {
+                let order: Vec<String> = tracks.with_untracked(|t| t.iter().map(|t| t.id.clone()).collect());
+                let (Some(i), Some(j)) = (order.iter().position(|x| *x == a), order.iter().position(|x| x == id)) else {
+                    return;
+                };
+                if !toggle {
+                    ids.clear();
+                }
+                ids.extend(order[i.min(j)..=i.max(j)].iter().cloned());
+            }
+            None if toggle => {
+                if !ids.remove(id) {
+                    ids.insert(id.to_owned());
+                }
+            }
+            None => {
+                ids.clear();
+                ids.insert(id.to_owned());
+            }
+        });
+        if !range {
+            self.anchor.replace(Some(id.to_owned()));
+        }
+    }
+
+    /// A press on a row's checkbox: that row alone, on or off.
+    fn flip(&self, id: &str) {
+        self.ids.update(|ids| {
+            if !ids.remove(id) {
+                ids.insert(id.to_owned());
+            }
+        });
+        self.anchor.replace(Some(id.to_owned()));
+    }
+
+    fn selected_tracks(&self, tracks: Memo<Vec<Track>>) -> Vec<Track> {
+        let ids = self.ids.get_untracked();
+        tracks.with_untracked(|t| t.iter().filter(|t| ids.contains(&t.id)).cloned().collect())
+    }
+}
+
+/// A virtualized list of `tracks`.
+pub fn track_list(tracks: Memo<Vec<Track>>, context: Context, selection: Selection) -> impl IntoElement {
+    let context = Rc::new(context);
+    let wide = computed(|| window().width.0 > 1100.0);
+    view().flex_1().min_h(px(0.0)).child(when(move || selection.active.get(), {
+        let context = context.clone();
+        move || action_bar(tracks, context.clone(), selection)
+    }))
+    .child(
+        virtual_list(move || tracks.with(Vec::len), move |at| {
+            let context = context.clone();
+            row(tracks, at, context, wide, selection)
+        })
+        .keys(move || tracks.with(|t| t.iter().map(|t| t.id.clone()).collect::<Vec<_>>()))
+        .estimated_item_size(px(ROW))
+        .content_padding(px(4.0))
+        .flex_1(),
+    )
+}
+
+/// The Select button of a page's header.
+pub fn select_button(selection: Selection) -> nsh_base::ButtonElement {
+    button(
+        move || if selection.active.get() { t!("select.done") } else { t!("select.select") },
+        Some(Icon::Select),
+        Variant::Outline,
+        Size::Md,
+        move || {
+            if selection.active.get_untracked() {
+                selection.leave();
+            } else {
+                selection.active.set(true);
+            }
+        },
+    )
+    .selected(move || selection.active.get())
+}
+
+/// What the selection can do, over the list.
+fn action_bar(tracks: Memo<Vec<Track>>, context: Rc<Context>, selection: Selection) -> impl IntoElement {
+    let count = computed(move || {
+        let ids = selection.ids.get();
+        tracks.with(|t| t.iter().filter(|t| ids.contains(&t.id)).count())
+    });
+    let none = move || count.get() == 0;
+    let visible = move || tracks.with_untracked(|t| t.iter().map(|t| t.id.clone()).collect::<Vec<_>>());
+    let nudge = {
+        let context = context.clone();
+        move |by: i32| {
+            let new = order::nudge(&visible(), &selection.ids.get_untracked(), by);
+            context.apply_order(&new);
+        }
+    };
+    let (up, down) = (nudge.clone(), nudge);
+    let remove = {
+        let context = context.clone();
+        move || {
+            let ids = selection.ids.get_untracked();
+            match &*context {
+                Context::Playlist(id) => {
+                    library::remove_from_playlist_many(id, &ids);
+                    selection.ids.set(BTreeSet::new());
+                }
+                Context::Library => {
+                    let answer = alert_dialog()
+                        .title(crate::ui::counted("select.remove_title", ids.len()))
+                        .description(t!("select.remove_body"))
+                        .cancel("cancel", t!("common.cancel"))
+                        .destructive("remove", t!("tracks.remove_from_library"))
+                        .show();
+                    spawn(async move {
+                        if answer.await.is_ok_and(|a| a.action.as_deref() == Some("remove")) {
+                            library::remove_tracks(&ids);
+                            selection.ids.set(BTreeSet::new());
+                        }
+                    });
+                }
+                Context::Results => {
+                    let added = library::add_tracks(selection.selected_tracks(tracks));
+                    toast::success(crate::ui::counted("select.saved", added));
+                }
+            }
+        }
+    };
+    let reorders = context.reorders();
+    let results = matches!(*context, Context::Results);
+    view()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .gap_2()
+        .mx_3()
+        .mb_2()
+        .px_2()
+        .py(px(6.0))
+        .rounded(move || tokens::radius())
+        .bg(move || tokens::accent())
+        .bind_motion(&motion::entering(motion::rise(-6.0, motion::BASE, 0.0)))
+        .child(tri_checkbox(
+            move || selection.tri(tracks),
+            t!("select.all"),
+            move || match selection.tri(tracks) {
+                Tri::None => selection.all(tracks),
+                _ => selection.ids.set(BTreeSet::new()),
+            },
+        ))
+        .child(
+            text(move || crate::ui::counted("select.count", count.get()))
+                .text_size(px(13.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .min_w(px(96.0)),
+        )
+        .child(view().flex_1())
+        .child(button(t!("player.play"), Some(Icon::Play), Variant::Ghost, Size::Sm, move || {
+            player::play_list(selection.selected_tracks(tracks), 0)
+        }).disabled(none))
+        .child(button(t!("tracks.add_to_queue"), Some(Icon::Queue), Variant::Ghost, Size::Sm, move || {
+            player::enqueue(selection.selected_tracks(tracks));
+            toast::success(t!("select.queued"));
+        }).disabled(none))
+        .child(add_to_playlist_menu(tracks, selection, none))
+        .child(reorders.then(|| {
+            icon_button(Icon::ChevronUp, t!("tracks.move_up"), Variant::Ghost, Size::Sm, move || up(-1))
+                .disabled(none)
+                .into_element()
+        }))
+        .child(reorders.then(|| {
+            icon_button(Icon::ChevronDown, t!("tracks.move_down"), Variant::Ghost, Size::Sm, move || down(1))
+                .disabled(none)
+                .into_element()
+        }))
+        .child(button(
+            if results { t!("tracks.save_to_library") } else { t!("select.remove") },
+            Some(if results { Icon::Heart } else { Icon::Trash }),
+            if results { Variant::Ghost } else { Variant::Danger },
+            Size::Sm,
+            remove,
+        ).disabled(none))
+}
+
+/// "Add to playlist" for the selection: each playlist, or a new one.
+fn add_to_playlist_menu(tracks: Memo<Vec<Track>>, selection: Selection, none: impl Fn() -> bool + Copy + 'static) -> impl IntoElement {
+    menu()
+        .offset(px(4.0))
+        .popup_style(|s| {
+            s.p_1()
+                .min_w(px(220.0))
+                .rounded(px(10.0))
+                .bg(move || tokens::popover())
+                .border_1()
+                .border_color(move || tokens::border())
+                .shadow_xl()
+        })
+        .popup_starting_style(|s| s.opacity(0.0).scale(0.96).translate_y(px(-4.0)))
+        .popup_ending_style(|s| s.opacity(0.0).scale(0.98))
+        .trigger(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(6.0))
+                .h(px(28.0))
+                .px(px(10.0))
+                .rounded(move || tokens::radius_sm())
+                .hover(|s| s.bg(move || tokens::hover()))
+                .style_when(none, |s| s.opacity(0.45))
+                .label(t!("select.add_to_playlist"))
+                .child(icon(Icon::ListPlus, 14.0))
+                .child(text(t!("select.add_to_playlist")).text_size(px(13.0)).font_weight(FontWeight::SEMIBOLD)),
+        )
+        .child(dynamic(move || {
+            let playlists = library::playlists();
+            view()
+                .children(playlists.into_iter().map(move |p| {
+                    let id = p.id.clone();
+                    menu_row(p.name, Icon::Playlist, move || {
+                        let added = library::add_to_playlist(&id, selection.selected_tracks(tracks));
+                        toast::success(crate::ui::counted("select.added", added));
+                    })
+                    .into_element()
+                }))
+                .into_element()
+        }))
+        .child(menu_separator().h(px(1.0)).my_1().bg(move || tokens::border()))
+        .child(menu_row(t!("playlists.new"), Icon::Plus, move || {
+            let id = library::create_playlist(&t!("playlists.untitled"));
+            library::add_to_playlist(&id, selection.selected_tracks(tracks));
+            crate::shell::go(crate::shell::Route::Playlist(id));
+        }))
+}
+
+fn row(tracks: Memo<Vec<Track>>, at: Position, context: Rc<Context>, wide: Memo<bool>, selection: Selection) -> impl IntoElement {
+    let track = computed(move || tracks.with(|t| t.get(at.index()).cloned()));
+    let id = move || track.with(|t| t.as_ref().map(|t| t.id.clone()).unwrap_or_default());
+    let field = move |f: fn(&Track) -> String| move || track.with(|t| t.as_ref().map(f).unwrap_or_default());
+    let current = move || {
+        let id = id();
+        !id.is_empty() && player::current().map(|c| c.id) == Some(id)
+    };
+    let selecting = move || selection.active.get();
+    let selected = move || selecting() && selection.ids.with(|ids| ids.contains(&id()));
+    let play = move || {
+        let all = tracks.get_untracked();
+        player::play_list(all, untracked(|| at.index()));
+    };
+    // The row being dragged follows the pointer natively.
+    let drag = animated_value(0.0);
+    let dragging = signal(false);
+    let reorders = context.reorders();
+    let drop_context = context.clone();
+    let on_drop = move |dy: f32| {
+        let from = untracked(|| at.index());
+        let steps = (dy / ROW).round() as i64;
+        drag.set(0.0);
+        dragging.set(false);
+        if steps == 0 {
+            return;
+        }
+        let visible: Vec<String> = tracks.with_untracked(|t| t.iter().map(|t| t.id.clone()).collect());
+        let to = (from as i64 + steps).clamp(0, visible.len() as i64 - 1) as usize;
+        let mine = untracked(id);
+        // A selected row carries the whole selection with it.
+        let moving = if untracked(selected) { selection.ids.get_untracked() } else { BTreeSet::from([mine]) };
+        drop_context.apply_order(&order::drop_block(&visible, &moving, from, to));
+    };
+    // The first rows come in as a wave when the list opens.
+    let first = untracked(|| at.index());
+    let entering = (first < motion::STAGGER_ROWS).then(|| motion::entering(motion::rise(6.0, motion::SLOW, motion::wave_delay(first))));
+    let mut row = view()
+        .flex_row()
+        .items_center()
+        .gap_3()
+        .mx_3()
+        .px_3()
+        .h(px(ROW - 2.0))
+        .my(px(1.0))
+        .rounded(move || tokens::radius_sm())
+        .cursor_pointer()
+        .group()
+        .role(AccessibilityRole::Button)
+        .focusable(true)
+        .label(move || track.with(|t| t.as_ref().map(Track::display).unwrap_or_default()))
+        .on_press(move |e: &PressEvent| {
+            let range = e.modifiers.shift;
+            let toggle = e.modifiers.cmd || e.modifiers.ctrl;
+            if !selection.active.get_untracked() {
+                if range || toggle {
+                    // A ⌘ or ⇧ click starts selecting, as in a file manager.
+                    selection.active.set(true);
+                } else {
+                    play();
+                    return;
+                }
+            }
+            if e.clicks >= 2 && !range && !toggle {
+                play();
+                return;
+            }
+            selection.press(tracks, &untracked(id), toggle, range);
+        })
+        .transition_colors()
+        .duration(motion::INSTANT)
+        .hover(|s| s.bg(move || tokens::hover()))
+        .focus_visible(|s| s.outline(px(2.0)).outline_color(move || tokens::ring()))
+        .style_when(current, |s| s.bg(move || tokens::accent()))
+        .style_when(selected, |s| s.bg(move || tokens::primary().opacity(0.16)))
+        .style_when(dragging, |s| s.bg(move || tokens::card()).shadow_xl().z_index(10).scale(1.02))
+        .bind_translate_y(&drag);
+    if let Some(m) = entering {
+        row = row.bind_motion(&m);
+    }
+    row.child(when(selecting, move || {
+        view()
+            .window_drag(false)
+            .role(AccessibilityRole::Checkbox)
+            .label(t!("select.select"))
+            .on_press(move || selection.flip(&untracked(id)))
+            .child(check_box(selected))
+            .bind_motion(&motion::entering(motion::slide_x(-8.0, motion::FAST, 0.0)))
+    }))
+    .child(
+        view()
+            .child(artwork(move || track.with(|t| t.as_ref().and_then(|t| t.artwork.clone())), 38.0, 8.0))
+            .child(
+                // Play on hover, bars while this is the current track.
+                base_button()
+                    .absolute()
+                    .inset_0()
+                    .rounded(px(8.0))
+                    .items_center()
+                    .justify_center()
+                    .bg(move || tokens::scrim())
+                    .opacity(0.0)
+                    .transition_opacity()
+                    .duration(motion::INSTANT)
+                    .group_hover(|s| s.opacity(1.0))
+                    .style_when(current, |s| s.opacity(1.0))
+                    .accessibility_label(t!("player.play"))
+                    .on_press(play)
+                    .text_color(move || tokens::brand_foreground())
+                    .child(dynamic(move || {
+                        if current() && player::is_playing() {
+                            crate::pages::now_playing::bars(14.0).into_element()
+                        } else {
+                            icon(Icon::Play, 16.0).into_element()
+                        }
+                    })),
+            ),
+    )
+    .child(
+        view()
+            .flex_1()
+            .min_w(px(0.0))
+            .gap(px(2.0))
+            .child(
+                text(field(|t| t.title.clone()))
+                    .text_size(px(13.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .number_of_lines(1)
+                    .text_color(move || if current() { tokens::primary() } else { tokens::foreground() }),
+            )
+            .child(
+                text(field(|t| t.artist_or_unknown()))
+                    .text_size(px(12.0))
+                    .number_of_lines(1)
+                    .text_color(move || tokens::muted_foreground()),
+            ),
+    )
+    .child(when(move || wide.get(), move || {
+        text(field(|t| t.album.clone()))
+            .w(px(220.0))
+            .text_size(px(12.5))
+            .number_of_lines(1)
+            .text_color(move || tokens::muted_foreground())
+    }))
+    .child(source_badge(move || track.with(|t| t.as_ref().map(|t| t.source.clone()).unwrap_or_default())))
+    .child(
+        text(move || track.with(|t| t.as_ref().and_then(|t| t.duration_ms).map(format_time).unwrap_or_default()))
+            .w(px(48.0))
+            .text_right()
+            .text_size(px(12.5))
+            .tabular_nums()
+            .text_color(move || tokens::muted_foreground()),
+    )
+    .child(more_menu(track, context))
+    .child(reorders.then(|| {
+        // The handle: drag to move the row (or the selection with it).
+        view()
+            .size(px(28.0))
+            .items_center()
+            .justify_center()
+            .rounded(px(6.0))
+            .cursor(Cursor::Grab)
+            .opacity(0.35)
+            .transition_opacity()
+            .duration(motion::INSTANT)
+            .group_hover(|s| s.opacity(0.9))
+            .label(t!("select.drag"))
+            .pan_values(None, Some(&drag))
+            .on_pan_start(move |_: &PanEvent| dragging.set(true))
+            .on_pan_end(move |e: &PanEvent| on_drop(e.value_y.unwrap_or(0.0)))
+            .child(icon(Icon::Grip, 16.0).text_color(move || tokens::muted_foreground()))
+            .into_element()
+    }))
+}
+
+/// The source of a track, in its brand color.
+pub fn source_badge(source: impl Fn() -> String + Copy + 'static) -> impl IntoElement {
+    let token = move || plugins::by_id(&source()).map_or("local", |p| p.color_token());
+    let name = move || match source().as_str() {
+        "local" => t!("local.short"),
+        other => plugins::by_id(other).map(|p| p.name().to_owned()).unwrap_or_default(),
+    };
+    badge(name, move || tokens::source(token()))
+}
+
+pub(crate) fn menu_row(label: String, which: Icon, on_select: impl Fn() + 'static) -> impl IntoElement {
+    menu_item()
+        .on_select(on_select)
+        .flex_row()
+        .items_center()
+        .gap_2()
+        .px_2()
+        .h(px(30.0))
+        .rounded(px(6.0))
+        .cursor_pointer()
+        .hover(|s| s.bg(move || tokens::hover()))
+        .focus(|s| s.bg(move || tokens::hover()))
+        .child(icon(which, 14.0).text_color(move || tokens::muted_foreground()))
+        .child(text(label).text_size(px(13.0)).number_of_lines(1))
+}
+
+fn more_menu(track: Memo<Option<Track>>, context: Rc<Context>) -> impl IntoElement {
+    let with_track = move |f: fn(Track)| move || {
+        if let Some(t) = track.get_untracked() {
+            f(t)
+        }
+    };
+    menu()
+        .offset(px(4.0))
+        .popup_style(|s| {
+            s.p_1()
+                .min_w(px(220.0))
+                .rounded(px(10.0))
+                .bg(move || tokens::popover())
+                .border_1()
+                .border_color(move || tokens::border())
+                .shadow_xl()
+        })
+        .popup_starting_style(|s| s.opacity(0.0).scale(0.96).translate_y(px(-4.0)))
+        .popup_ending_style(|s| s.opacity(0.0).scale(0.98))
+        .trigger(
+            view()
+                .size(px(30.0))
+                .rounded_full()
+                .items_center()
+                .justify_center()
+                .opacity(0.55)
+                .transition_all()
+                .duration(motion::INSTANT)
+                .group_hover(|s| s.opacity(1.0))
+                .hover(|s| s.bg(move || tokens::hover()))
+                .label(t!("tracks.more"))
+                .child(icon(Icon::More, 16.0)),
+        )
+        .child(menu_row(t!("tracks.play_next"), Icon::Play, with_track(player::play_now)))
+        .child(menu_row(t!("tracks.add_to_queue"), Icon::Queue, with_track(|t| player::enqueue(vec![t]))))
+        .child(menu_separator().h(px(1.0)).my_1().bg(move || tokens::border()))
+        .child(dynamic(move || {
+            let playlists = library::playlists();
+            view()
+                .children(playlists.into_iter().map(move |p| {
+                    let id = p.id.clone();
+                    menu_row(t!("tracks.add_to", name = p.name), Icon::ListPlus, move || {
+                        if let Some(t) = track.get_untracked() {
+                            let added = library::add_to_playlist(&id, vec![t]);
+                            if added > 0 {
+                                crate::ui::toast::success(t!("tracks.added_to_playlist"));
+                            }
+                        }
+                    })
+                    .into_element()
+                }))
+                .into_element()
+        }))
+        .child(menu_row(t!("tracks.new_playlist_with"), Icon::Plus, move || {
+            if let Some(t) = track.get_untracked() {
+                let id = library::create_playlist(&t.title);
+                library::add_to_playlist(&id, vec![t]);
+                crate::shell::go(crate::shell::Route::Playlist(id));
+            }
+        }))
+        .child(menu_separator().h(px(1.0)).my_1().bg(move || tokens::border()))
+        .child(match (*context).clone() {
+            Context::Results => menu_row(t!("tracks.save_to_library"), Icon::Heart, move || {
+                if let Some(t) = track.get_untracked() {
+                    if library::add_tracks(vec![t]) > 0 {
+                        crate::ui::toast::success(t!("tracks.saved"));
+                    }
+                }
+            })
+            .into_element(),
+            Context::Library => menu_row(t!("tracks.remove_from_library"), Icon::Trash, move || {
+                if let Some(t) = track.get_untracked() {
+                    library::remove_track(&t.id);
+                }
+            })
+            .into_element(),
+            Context::Playlist(id) => {
+                let (up, down) = (id.clone(), id.clone());
+                view()
+                    .child(menu_row(t!("tracks.move_up"), Icon::ChevronUp, move || {
+                        if let Some(t) = track.get_untracked() {
+                            library::move_in_playlist(&up, &t.id, -1);
+                        }
+                    }))
+                    .child(menu_row(t!("tracks.move_down"), Icon::ChevronDown, move || {
+                        if let Some(t) = track.get_untracked() {
+                            library::move_in_playlist(&down, &t.id, 1);
+                        }
+                    }))
+                    .child(menu_row(t!("tracks.remove_from_playlist"), Icon::Trash, move || {
+                        if let Some(t) = track.get_untracked() {
+                            library::remove_from_playlist(&id, &t.id);
+                        }
+                    }))
+                    .into_element()
+            }
+        })
+}
