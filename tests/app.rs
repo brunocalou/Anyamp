@@ -166,6 +166,23 @@ fn selected_tracks_move_down_together() -> Result<(), String> {
     Ok(())
 }
 
+/// Where `title` is among the screen's texts.
+fn place(app: &Headless, title: &str) -> Option<usize> {
+    app.screen().texts().into_iter().position(|t| t == title)
+}
+
+#[test]
+fn a_dragged_row_lands_only_when_let_go() -> Result<(), String> {
+    let mut app = start_with_tracks();
+    // Alpha's handle, two rows and a bit down, held there.
+    app.drag_and_hold("label:Drag to reorder >> nth=0", nsh_engine::Point::new(Points(0.0), Points(124.0)))?;
+    assert!(place(&app, "Alpha") < place(&app, "Bravo"), "nothing moves while the row is held");
+    app.drop_held()?;
+    assert!(place(&app, "Charlie") < place(&app, "Alpha"), "let go, Alpha lands after Charlie");
+    assert!(place(&app, "Bravo") < place(&app, "Charlie"));
+    Ok(())
+}
+
 #[test]
 fn taps_toggle_rows_in_select_mode() -> Result<(), String> {
     let mut app = start_with_tracks();

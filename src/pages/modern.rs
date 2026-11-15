@@ -777,7 +777,6 @@ fn object(id: ObjId, focused: Signal<bool>) -> View {
         };
     }
     let is_slider = STATE.with(|s| s.borrow().as_ref().and_then(|st| st.engine.gui(id).map(|g| g.tag == Tag::Slider))).unwrap_or(false);
-    let dragging = stored(false);
     v = v
         .window_drag(false)
         .on_mouse_enter(move |_: &MouseEvent| {
@@ -785,44 +784,53 @@ fn object(id: ObjId, focused: Signal<bool>) -> View {
         })
         .on_mouse_leave(move |_: &MouseEvent| {
             with(|e| gui::hover(e, id, false));
-        })
-        .on_press_down(move |ev: &PressEvent| {
+        });
+    v = if is_slider {
+        // A slider holds the pointer from press to release, wherever it
+        // goes (leaving the thin slider does not end the drag): its value
+        // follows the pointer and is set where it lets go.
+        let set_at = move |e: &ResponderEvent, done: bool| {
+            let (lx, ly) = (e.location.x.0, e.location.y.0);
+            if let Some(p) = slider_pos(id, (lx, ly)) {
+                with(|en| gui::slider_moved(en, id, p, done));
+            }
+            (lx, ly)
+        };
+        let end = move |e: &ResponderEvent| {
+            let (px_, py) = at(e.page);
+            let (lx, ly) = set_at(e, true);
+            let inside = look.with_untracked(|l| lx >= 0.0 && ly >= 0.0 && lx < l.rect[2] as f32 && ly < l.rect[3] as f32);
+            with(|en| gui::mouse_up(en, id, false, px_, py, inside));
+        };
+        v.claim_touches(TouchClaim::on_start().ask(|r: &ClaimRequest| r.claim()))
+            .keep_touches(true)
+            .on_responder_grant(move |e: &ResponderEvent| {
+                let (px_, py) = at(e.page);
+                with(|en| gui::mouse_down(en, id, false, px_, py));
+                set_at(e, false);
+            })
+            .on_responder_move(move |e: &ResponderEvent| {
+                set_at(e, false);
+            })
+            .on_responder_release(end)
+            .on_responder_terminate(end)
+    } else {
+        v.on_press_down(move |ev: &PressEvent| {
             let (px_, py) = at(ev.page_position);
             if ev.clicks >= 2 {
                 with(|e| gui::double_click(e, id, px_, py));
                 return;
             }
             with(|e| gui::mouse_down(e, id, false, px_, py));
-            if is_slider {
-                dragging.replace(true);
-                if let Some(p) = slider_pos(id, (ev.position.x.0, ev.position.y.0)) {
-                    with(|e| gui::slider_moved(e, id, p, false));
-                }
-            }
-        })
-        .on_mouse_move(move |ev: &MouseEvent| {
-            if is_slider && dragging.get() && ev.pressed_button.is_some()
-                && let Some(p) = slider_pos(id, (ev.position.x.0, ev.position.y.0))
-            {
-                with(|e| gui::slider_moved(e, id, p, false));
-            }
         })
         .on_press_up(move |ev: &PressEvent| {
             let (px_, py) = at(ev.page_position);
             let (lx, ly) = (ev.position.x.0, ev.position.y.0);
             let inside = look.with_untracked(|l| lx >= 0.0 && ly >= 0.0 && lx < l.rect[2] as f32 && ly < l.rect[3] as f32);
-            if is_slider && dragging.replace(false) {
-                let pos = slider_pos(id, (lx, ly));
-                with(|e| {
-                    if let Some(p) = pos {
-                        gui::slider_moved(e, id, p, true);
-                    }
-                    gui::mouse_up(e, id, false, px_, py, inside);
-                });
-                return;
-            }
             with(|e| gui::mouse_up(e, id, false, px_, py, inside));
         })
+    };
+    v = v
         .on_context_menu(move |ev: &ContextMenuEvent| {
             let _ = ev;
             with(|e| {

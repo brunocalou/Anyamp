@@ -178,12 +178,6 @@ fn list(tracks: Memo<Vec<Track>>, context: Context, selection: Selection, wide: 
     let context = Rc::new(context);
     let drag = Drag::new();
     view().flex_1().min_h(px(0.0))
-    // The pointer, while it drags a row anywhere over the list.
-    .on_mouse_move(move |e: &MouseEvent| {
-        if drag.id.with_untracked(Option::is_some) && e.pressed_button.is_some() {
-            drag.dy.set(e.page_position.y.0 - drag.start.get());
-        }
-    })
     .child(when(move || selection.active.get(), {
         let context = context.clone();
         move || action_bar(tracks, context.clone(), selection)
@@ -472,7 +466,7 @@ fn row(tracks: Memo<Vec<Track>>, at: Position, context: Rc<Context>, wide: Memo<
     });
     let reorders = context.reorders();
     let drop_context = context.clone();
-    let on_drop = move |dy: f32| {
+    let on_drop = Rc::new(move |dy: f32| {
         let from = list_drag.from.get();
         let steps = (dy / ROW).round() as i64;
         let moving = list_drag.moving.get_untracked();
@@ -485,7 +479,7 @@ fn row(tracks: Memo<Vec<Track>>, at: Position, context: Rc<Context>, wide: Memo<
         let visible: Vec<String> = tracks.with_untracked(|t| t.iter().map(|t| t.id.clone()).collect());
         let to = (from as i64 + steps).clamp(0, visible.len() as i64 - 1) as usize;
         drop_context.apply_order(&order::drop_block(&visible, &moving, from, to));
-    };
+    });
     // The first rows come in as a wave when the list opens.
     let first = untracked(|| at.index());
     let entering = (first < motion::STAGGER_ROWS).then(|| motion::entering(motion::rise(6.0, motion::SLOW, motion::wave_delay(first))));
@@ -616,22 +610,38 @@ fn row(tracks: Memo<Vec<Track>>, at: Position, context: Rc<Context>, wide: Memo<
             .group_hover(|s| s.opacity(0.9))
             .label(t!("select.drag"))
             .window_drag(false)
-            .on_press_down(move |e: &PressEvent| {
+            // The handle holds the pointer from press to release (the list
+            // never takes it to scroll, and leaving the handle does not end
+            // the drag): the rows land where the pointer lets go.
+            .claim_touches(TouchClaim::on_start().ask(|r: &ClaimRequest| r.claim()))
+            .keep_touches(true)
+            .on_responder_grant(move |e: &ResponderEvent| {
                 let mine = untracked(id);
                 // A selected row carries the whole selection with it.
                 let moving = if untracked(selected) { selection.ids.get_untracked() } else { BTreeSet::from([mine.clone()]) };
                 list_drag.from.replace(untracked(|| at.index()));
-                list_drag.start.replace(e.page_position.y.0);
+                list_drag.start.replace(e.page.y.0);
                 list_drag.moving.set(moving);
                 list_drag.dy.set(0.0);
                 list_drag.id.set(Some(mine));
             })
-            // The handle takes its own presses (they never play the row).
-            .on_press(|_: &PressEvent| {})
-            .on_press_up(move |_: &PressEvent| {
-                // Where the pointer last moved the rows to.
+            .on_responder_move(move |e: &ResponderEvent| {
                 if list_drag.id.with_untracked(Option::is_some) {
-                    on_drop(list_drag.dy.get_untracked());
+                    list_drag.dy.set(e.page.y.0 - list_drag.start.get());
+                }
+            })
+            .on_responder_release({
+                let on_drop = on_drop.clone();
+                move |_: &ResponderEvent| {
+                    if list_drag.id.with_untracked(Option::is_some) {
+                        on_drop(list_drag.dy.get_untracked());
+                    }
+                }
+            })
+            // Taken away (a native scroll that started first): back in place.
+            .on_responder_terminate(move |_: &ResponderEvent| {
+                if list_drag.id.with_untracked(Option::is_some) {
+                    on_drop(0.0);
                 }
             })
             .child(icon(Icon::Grip, 16.0).text_color(move || tokens::muted_foreground()))
