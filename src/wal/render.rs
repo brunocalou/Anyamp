@@ -315,6 +315,8 @@ fn piece(e: &Engine, id: ObjId, w: i32, h: i32) -> Option<Pixels> {
     let m = &e.model;
     let fit = |img: Pixels| img.scaled(w as u32, h as u32);
     match g.tag {
+        // Cuts the window's shape; never painted.
+        Tag::Layer if g.int("regionop", 0) < 0 => None,
         Tag::Layer => {
             let img = m.bitmap(g.get("image"))?;
             Some(if g.flag("tile", false) { img.tiled(w as u32, h as u32) } else { fit(img) })

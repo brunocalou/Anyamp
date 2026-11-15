@@ -235,6 +235,12 @@ impl State {
         let (w, h) = (g.rect[2], g.rect[3]);
         let rev = g.rev;
         match tag {
+            // A layer with a negative `regionop` cuts its opaque pixels out
+            // of the window's shape (often a magenta mask): nothing of it
+            // shows, and the pointer goes through it.
+            Tag::Layer if g.int("regionop", 0) < 0 => {
+                look.hit = Some(Rc::new(Vec::new()));
+            }
             Tag::Layer | Tag::Group | Tag::Layout => {
                 let name = if tag == Tag::Layer { g.get("image") } else { g.get("background") }.to_owned();
                 let tile = g.flag("tile", false);
