@@ -808,7 +808,9 @@ fn widget(e: &mut Engine, sc: u16, o: ObjId, class: &str, name: &str, a: &[Value
         (_, "clienttoscreenx" | "clienttoscreeny" | "clienttoscreenw" | "clienttoscreenh" | "screentoclientx" | "screentoclienty") => {
             Value::Int(n(a, 0))
         }
-        (_, "ismouseoverrect") => Value::Int(e.gui(o).is_some_and(|g| g.hover) as i32),
+        // Where the pointer is, over the object's box: ghosts (which take no
+        // pointer, so never hover) too; skins poll it to show controls.
+        (_, "ismouseoverrect") => Value::Int((e.gui(o).is_some_and(|g| g.hover) || gui::pointer_over(e, o)) as i32),
         (_, "bringtofront") => {
             if let Some(p) = e.gui(o).and_then(|g| g.parent)
                 && let Some(pg) = e.gui_mut(p)

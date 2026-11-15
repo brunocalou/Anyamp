@@ -221,8 +221,8 @@ impl State {
             clip: matches!(tag, Tag::Group | Tag::Layout),
             hit: None,
         };
-        let listened = e.listened(id);
-        let move_default = matches!(tag, Tag::Layer | Tag::Layout);
+        let listened = e.listens_pointer(id);
+        let move_default = matches!(tag, Tag::Layer | Tag::AnimLayer | Tag::Layout);
         let movable = g.flag("move", move_default);
         let has_dbl = !g.get("dblclickaction").is_empty();
         // Groups pass the pointer to what they hold.
@@ -294,19 +294,26 @@ impl State {
                 let fh = g.int("frameheight", 0);
                 look.key = format!("{name}|{frame}|{w}x{h}");
                 let key = look.key.clone();
-                look.content = self
-                    .cached(key, |m| {
-                        let px = m.bitmap(&name)?;
-                        let (iw, ih) = (px.w as i32, px.h as i32);
-                        Some(if fh > 0 || (fw == 0 && h > 0 && h < ih && w >= iw) {
-                            let fh = if fh > 0 { fh } else { h };
-                            px.crop(0, frame * fh, iw, fh)
-                        } else {
-                            let fw = if fw > 0 { fw } else if w > 0 { w } else { iw };
-                            px.crop(frame * fw, 0, fw, ih)
-                        })
+                let frame_of = move |m: &Model| -> Option<Pixels> {
+                    let px = m.bitmap(&name)?;
+                    let (iw, ih) = (px.w as i32, px.h as i32);
+                    Some(if fh > 0 || (fw == 0 && h > 0 && h < ih && w >= iw) {
+                        let fh = if fh > 0 { fh } else { h };
+                        px.crop(0, frame * fh, iw, fh)
+                    } else {
+                        let fw = if fw > 0 { fw } else if w > 0 { w } else { iw };
+                        px.crop(frame * fw, 0, fw, ih)
                     })
-                    .map_or(Content::None, Content::Image);
+                };
+                // The frame's opaque parts take the pointer (a frame
+                // showing nothing lets it through to what is under it).
+                let mkey = format!("{key}|hit");
+                if !self.masks.contains_key(&mkey) {
+                    let mask = frame_of(&self.engine.model).and_then(|f| opaque_rects(&f, w, h)).map(Rc::new);
+                    self.masks.insert(mkey.clone(), mask);
+                }
+                look.hit = self.masks.get(&mkey).cloned().flatten().or_else(|| Some(Rc::new(Vec::new())));
+                look.content = self.cached(key, &frame_of).map_or(Content::None, Content::Image);
             }
             Tag::Grid | Tag::ProgressGrid => {
                 let parts: Vec<String> = ["topleft", "top", "topright", "left", "middle", "right", "bottomleft", "bottom", "bottomright"]
@@ -379,7 +386,7 @@ impl State {
                         // A font of the skin, or a system family by name.
                         let family = match other {
                             Some(Font::TrueType { .. }) => self.families.get(&font).cloned().unwrap_or_else(|| "Arial".into()),
-                            _ if !font.is_empty() && !font.contains('.') => g.get("font").to_owned(),
+                            _ if !font.is_empty() && !font.contains('.') => windows_family(&font).map_or_else(|| g.get("font").to_owned(), str::to_owned),
                             _ => "Arial".into(),
                         };
                         let style = TextStyle {
@@ -586,6 +593,10 @@ fn run(c: Command) {
         Command::ClosePlayer => crate::pages::winamp::close_player(),
         Command::Minimize => {}
         Command::OpenMain => crate::windows::show_main(),
+        Command::OpenLibrary => {
+            crate::shell::go(crate::shell::Route::Library);
+            crate::windows::show_main();
+        }
         Command::Menu(_) => crate::windows::show_main(),
         Command::Message(m) => toast::info(m),
         Command::OpenUrl(_) => {}
@@ -661,6 +672,24 @@ fn rgba_color(c: [u8; 4]) -> nsh_core::color::Rgba {
     rgba(((c[0] as u32) << 24) | ((c[1] as u32) << 16) | ((c[2] as u32) << 8) | c[3] as u32)
 }
 
+/// The family of a Windows font named by its file (`trebuc` for
+/// Trebuchet MS), as skins made on Windows name them.
+fn windows_family(file: &str) -> Option<&'static str> {
+    Some(match file.trim_end_matches(".ttf") {
+        "trebuc" | "trebucbd" | "trebucit" | "trebucbi" => "Trebuchet MS",
+        "arial" | "arialbd" | "ariali" | "arialbi" => "Arial",
+        "tahoma" | "tahomabd" => "Tahoma",
+        "verdana" | "verdanab" | "verdanai" | "verdanaz" => "Verdana",
+        "georgia" | "georgiab" | "georgiai" | "georgiaz" => "Georgia",
+        "times" | "timesbd" | "timesi" | "timesbi" => "Times New Roman",
+        "cour" | "courbd" | "couri" | "courbi" => "Courier New",
+        "comic" | "comicbd" => "Comic Sans MS",
+        "impact" => "Impact",
+        "lucon" => "Lucida Console",
+        _ => return None,
+    })
+}
+
 /// Where the pointer is in the window, in skin pixels.
 fn at(p: Point<Points>) -> (i32, i32) {
     (p.x.0 as i32, p.y.0 as i32)
@@ -714,20 +743,30 @@ fn object(id: ObjId, focused: Signal<bool>) -> View {
         let content = look.with_untracked(|l| l.content.clone());
         untracked(move || content_view(id, content, look).into_element())
     }));
+    // Shaped: only the image's opaque parts take the pointer (as they are
+    // now: an animation's frames change them), under what it holds (a
+    // shade's background under its buttons).
+    let shaped = !ghost && !interactive && hit.is_some();
+    if shaped {
+        let rects = computed(move || look.with(|l| l.hit.clone()));
+        v = v.child(dynamic(move || {
+            let rects = rects.get().unwrap_or_default();
+            let mut areas = view().absolute().inset_0().pointer_events(PointerEvents::BoxNone);
+            for r in rects.iter() {
+                let area = view().absolute().left(px(r[0] as f32)).top(px(r[1] as f32)).w(px(r[2] as f32)).h(px(r[3] as f32));
+                areas = areas.child(if drag { area.window_drag(true) } else { area });
+            }
+            areas.into_element()
+        }));
+    }
     // Its children.
     v = v.child(each(move || look.with(|l| l.children.clone()), |c: &ObjId| *c, move |c, _| object(c.get_untracked(), focused)));
     if ghost {
         return v.pointer_events(PointerEvents::None);
     }
     if !interactive {
-        // Shaped: only the image's opaque parts take the pointer.
-        if let Some(rects) = hit {
-            v = v.pointer_events(PointerEvents::BoxNone);
-            for r in rects.iter() {
-                let area = view().absolute().left(px(r[0] as f32)).top(px(r[1] as f32)).w(px(r[2] as f32)).h(px(r[3] as f32));
-                v = v.child(if drag { area.window_drag(true) } else { area });
-            }
-            return v;
+        if shaped {
+            return v.pointer_events(PointerEvents::BoxNone);
         }
         // A group without a background holds the pointer nowhere itself.
         let image = look.with_untracked(|l| matches!(l.content, Content::Image(_)));
@@ -796,6 +835,15 @@ fn object(id: ObjId, focused: Signal<bool>) -> View {
 
 fn content_view(id: ObjId, content: Content, look: Signal<Look>) -> View {
     let _ = id;
+    // What an object draws never takes the pointer itself: the object does,
+    // over its box or its image's opaque parts (the playlist scrolls).
+    if matches!(content, Content::Playlist) {
+        return playlist_view();
+    }
+    drawing(content, look).pointer_events(PointerEvents::None)
+}
+
+fn drawing(content: Content, look: Signal<Look>) -> View {
     match content {
         Content::None => view(),
         Content::Image(src) => view().absolute().inset_0().child(image(src).size_full()),
@@ -1039,7 +1087,16 @@ pub fn player(skin: Rc<ModernSkin>) -> impl IntoElement {
 
 fn layout_root(win: &Win, focused: Signal<bool>) -> View {
     let look = look_of(win.layout);
+    let layout = win.layout;
     view()
+        // Where the pointer is, for scripts that ask (whatever it is over).
+        .on_mouse_move(move |ev: &MouseEvent| {
+            let (x, y) = (ev.position.x.0 as i32, ev.position.y.0 as i32);
+            with(|e| gui::pointer_moved(e, Some((layout, x, y))));
+        })
+        .on_mouse_leave(move |_: &MouseEvent| {
+            with(|e| gui::pointer_moved(e, None));
+        })
         .w(move || px(look.with(|l| l.rect[2]) as f32))
         .h(move || px(look.with(|l| l.rect[3]) as f32))
         .child(object(win.layout, focused))
@@ -1084,7 +1141,17 @@ fn skin_window(win: Win, _index: ReadSignal<usize>) -> impl IntoElement {
             }
         })
         .content(move || {
-            current_window().on_focus_change(move |f| focused.set(f));
+            let this = current_window();
+            this.on_focus_change(move |f| focused.set(f));
+            // A window the skin opens (its playlist, equalizer) comes to the
+            // front, not behind the app's.
+            if !main {
+                let this = this.clone();
+                spawn(async move {
+                    timer(std::time::Duration::from_millis(60)).await;
+                    this.focus();
+                });
+            }
             layout_root(&content_win, focused)
         })
 }

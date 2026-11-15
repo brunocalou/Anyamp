@@ -1087,6 +1087,11 @@ pub fn windows(e: &Engine) -> Vec<(ObjId, ObjId)> {
 /// whether a script took it (`complete;`: no window drag).
 pub fn mouse_down(e: &mut Engine, id: ObjId, right: bool, x: i32, y: i32) -> bool {
     e.mouse = (x, y);
+    // A press says where the pointer is too (moves may not come while the
+    // window is in the background).
+    if let Some(layout) = e.gui(id).and_then(|g| g.layout) {
+        e.mouse_layout = Some(layout);
+    }
     if let Some(g) = e.gui_mut(id) {
         if !right {
             g.pressed = true;
@@ -1111,6 +1116,40 @@ pub fn mouse_up(e: &mut Engine, id: ObjId, right: bool, x: i32, y: i32, inside: 
     if inside && (was || right) {
         click(e, id, right);
     }
+}
+
+/// The pointer moved to (`x`, `y`) in `layout`'s window, or left it (`None`).
+pub fn pointer_moved(e: &mut Engine, at: Option<(ObjId, i32, i32)>) {
+    match at {
+        Some((layout, x, y)) => {
+            e.mouse = (x, y);
+            e.mouse_layout = Some(layout);
+        }
+        None => e.mouse_layout = None,
+    }
+}
+
+/// Whether the pointer is over `id`'s box (shown, in a window it is over).
+pub fn pointer_over(e: &Engine, id: ObjId) -> bool {
+    let Some(layout) = e.mouse_layout else { return false };
+    let (mut x, mut y) = (0, 0);
+    let Some(g) = e.gui(id) else { return false };
+    let [_, _, w, h] = g.rect;
+    let mut at = Some(id);
+    while let Some(o) = at {
+        let Some(g) = e.gui(o) else { return false };
+        if !g.visible {
+            return false;
+        }
+        if o == layout {
+            let (mx, my) = e.mouse;
+            return mx >= x && my >= y && mx < x + w && my < y + h;
+        }
+        x += g.rect[0];
+        y += g.rect[1];
+        at = g.parent;
+    }
+    false
 }
 
 pub fn hover(e: &mut Engine, id: ObjId, over: bool) {
@@ -1184,6 +1223,8 @@ pub fn click(e: &mut Engine, id: ObjId, right: bool) {
         }
         e.touch(id);
         e.fire_named(id, "onToggle", &[Value::bool(on)]);
+        // As `setActivated` (scripts of 5.0 skins listen to this one).
+        e.fire_named(id, "onActivate", &[Value::bool(on)]);
     }
     if tag == Tag::NStates && !right {
         let state = (cur_state + 1) % nstates;
@@ -1264,6 +1305,8 @@ pub fn run_action(e: &mut Engine, from: ObjId, action: &str, param: &str) {
                     let shown = e.container(c).is_some_and(|x| x.visible);
                     show_container(e, c, !shown);
                 }
+                // The media library is the app's own.
+                None if symbolic_guid(param) == symbolic_guid("ml") => e.commands.push(Command::OpenLibrary),
                 None => e.commands.push(Command::OpenMain),
             }
             refresh_toggles(e);

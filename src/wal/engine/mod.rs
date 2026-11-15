@@ -74,6 +74,8 @@ pub enum Command {
     Minimize,
     /// Opens the app's own window for a component (playlist, library...).
     OpenMain,
+    /// Opens the app's library (a media library button).
+    OpenLibrary,
     Menu(String),
     Message(String),
     OpenUrl(String),
@@ -165,6 +167,8 @@ pub struct Engine {
     depth: u32,
     pub errors: Vec<String>,
     pub mouse: (i32, i32),
+    /// The layout the pointer is over (its window), if any: where `mouse` is.
+    pub mouse_layout: Option<ObjId>,
     /// Holds groups scripts made before they are attached.
     limbo: Option<ObjId>,
 }
@@ -192,6 +196,7 @@ impl Engine {
             depth: 0,
             errors: Vec::new(),
             mouse: (0, 0),
+            mouse_layout: None,
             limbo: None,
         }
     }
@@ -512,6 +517,28 @@ impl Engine {
     /// Whether any script listens to `o`.
     pub fn listened(&self, o: ObjId) -> bool {
         self.obj(o).is_some_and(|obj| !obj.listeners.is_empty())
+    }
+
+    /// Whether a script listens to the pointer on `o` (a click, a button, a
+    /// hover): what makes it take the pointer. An animation's `onStop` does not.
+    pub fn listens_pointer(&self, o: ObjId) -> bool {
+        let Some(obj) = self.obj(o) else { return false };
+        obj.listeners.iter().any(|(s, v)| {
+            let script = &self.scripts[*s as usize];
+            script.alive
+                && script.events.get(v).is_some_and(|hs| {
+                    hs.iter().any(|(n, _)| {
+                        n.starts_with("onleft")
+                            || n.starts_with("onright")
+                            || n.starts_with("onmouse")
+                            || n.starts_with("onenter")
+                            || n.starts_with("onleave")
+                            || n.starts_with("ondrag")
+                            || n.contains("click")
+                            || n.contains("wheel")
+                    })
+                })
+        })
     }
 
     // --- The interpreter -----------------------------------------------------------

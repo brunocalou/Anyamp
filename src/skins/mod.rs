@@ -230,8 +230,20 @@ impl Skin {
 
 /// "Winamp5_Classified_v5.5.wsz" → "Winamp5 Classified v5.5".
 pub fn display_name(id: &str) -> String {
-    let stem = id.rsplit_once('.').map_or(id, |(s, _)| s);
-    stem.replace('_', " ")
+    bare(id).replace('_', " ")
+}
+
+/// A skin's file name without its extensions (`Van_Helsing.wal.zip` is
+/// `Van_Helsing`): downloads often keep the skin's own after the archive's.
+fn bare(name: &str) -> &str {
+    let mut stem = name;
+    while let Some((s, ext)) = stem.rsplit_once('.')
+        && !s.is_empty()
+        && ["wal", "wsz", "zip"].iter().any(|x| ext.eq_ignore_ascii_case(x))
+    {
+        stem = s;
+    }
+    stem
 }
 
 /// An active modern (`.wal`) skin: its definitions, decoded.
@@ -416,6 +428,7 @@ fn unique_name(file_name: &str) -> String {
         .to_owned();
     let (stem, ext) = base.rsplit_once('.').map_or((base.as_str(), "wsz"), |(s, e)| (s, e));
     let ext = if ext.eq_ignore_ascii_case("zip") { "wsz" } else { ext };
+    let stem = bare(stem);
     let taken = |n: &str| store().installed.with_untracked(|i| i.iter().any(|x| x.id == n));
     let mut name = format!("{stem}.{ext}");
     let mut n = 2;
@@ -441,8 +454,8 @@ pub async fn install(file_name: String, bytes: Vec<u8>) -> Result<String, String
             Some(Err(e)) => return Err(t!("skins.invalid", name = display_name(&file_name), reason = e)),
             None => return Err(t!("skins.invalid", name = display_name(&file_name), reason = "")),
         }
-        let stem = std::path::Path::new(&file_name).file_stem().and_then(|s| s.to_str()).unwrap_or("skin").to_owned();
-        let id = unique_name(&format!("{stem}.wal"));
+        let base = std::path::Path::new(&file_name).file_name().and_then(|s| s.to_str()).unwrap_or("skin");
+        let id = unique_name(&format!("{}.wal", bare(base)));
         blobs::put("Skins", &id, bytes).await?;
         refresh().await;
         activate(&id).await?;
@@ -570,3 +583,13 @@ pub async fn delete(id: &str) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(test)]
+mod name_tests {
+    #[test]
+    fn names_lose_every_skin_extension() {
+        assert_eq!(super::display_name("Van_Helsing.wal.wal"), "Van Helsing");
+        assert_eq!(super::bare("Van_Helsing.wal.zip"), "Van_Helsing");
+        assert_eq!(super::bare("base-2.91.wsz"), "base-2.91");
+        assert_eq!(super::bare(".wal"), ".wal");
+    }
+}
