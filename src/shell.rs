@@ -26,7 +26,13 @@ pub enum Route {
     Library,
     Queue,
     Playlist(String),
+    /// Every playlist: Anyamp's and the sources'.
+    Playlists,
+    /// A source's playlist: the source's id, the playlist's id there.
+    RemotePlaylist(String, String),
     Video,
+    /// The track as a record on a turntable.
+    Dj,
     Sources,
     Skins,
     Settings,
@@ -44,6 +50,12 @@ fn route_signal() -> Signal<Route> {
 /// The current page (tracked).
 pub fn route() -> Route {
     route_signal().get()
+}
+
+/// Whether the page is `target`'s (a source's playlist is under Playlists).
+fn route_is(target: &Route) -> bool {
+    let current = route();
+    current == *target || (*target == Route::Playlists && matches!(current, Route::RemotePlaylist(..)))
 }
 
 /// Goes to `route`.
@@ -241,7 +253,10 @@ fn content() -> impl IntoElement {
                     Route::Library => pages::library::page().into_element(),
                     Route::Queue => pages::queue::page().into_element(),
                     Route::Playlist(id) => pages::playlist::page(id).into_element(),
+                    Route::Playlists => pages::playlists::page().into_element(),
+                    Route::RemotePlaylist(source, id) => pages::remote_playlist::page(source, id).into_element(),
                     Route::Video => pages::video::page().into_element(),
+                    Route::Dj => pages::dj::page().into_element(),
                     Route::Sources => pages::sources::page().into_element(),
                     Route::Skins => pages::skins::page().into_element(),
                     Route::Settings => pages::settings::page().into_element(),
@@ -255,7 +270,7 @@ fn content() -> impl IntoElement {
 fn nav_item(which: Icon, label: impl Fn() -> String + 'static, target: Route, compact: impl Fn() -> bool + Copy + 'static) -> impl IntoElement {
     let selected = {
         let target = target.clone();
-        move || route() == target
+        move || route_is(&target)
     };
     let label = std::rc::Rc::new(label);
     let spoken = label.clone();
@@ -324,8 +339,10 @@ fn sidebar(compact: impl Fn() -> bool + Copy + 'static) -> impl IntoElement {
                     .child(nav_item(Icon::Home, || t!("nav.home"), Route::Home, compact))
                     .child(nav_item(Icon::Search, || t!("nav.search"), Route::Search, compact))
                     .child(nav_item(Icon::Library, || t!("nav.library"), Route::Library, compact))
+                    .child(nav_item(Icon::Collection, || t!("nav.playlists"), Route::Playlists, compact))
                     .child(nav_item(Icon::Queue, || t!("nav.queue"), Route::Queue, compact))
                     .child(nav_item(Icon::Film, || t!("nav.video"), Route::Video, compact))
+                    .child(nav_item(Icon::Disc, || t!("nav.dj"), Route::Dj, compact))
                     .child(
                         view()
                             .flex_row()
@@ -417,7 +434,7 @@ fn tab_bar() -> impl IntoElement {
     let tab = |which: Icon, label: fn() -> String, target: Route| {
         let selected = {
             let target = target.clone();
-            move || route() == target
+            move || route_is(&target)
         };
         base_button()
             .flex_1()
@@ -441,6 +458,7 @@ fn tab_bar() -> impl IntoElement {
         .child(tab(Icon::Home, || t!("nav.home"), Route::Home))
         .child(tab(Icon::Search, || t!("nav.search"), Route::Search))
         .child(tab(Icon::Library, || t!("nav.library"), Route::Library))
+        .child(tab(Icon::Collection, || t!("nav.playlists"), Route::Playlists))
         .child(tab(Icon::Palette, || t!("nav.skins"), Route::Skins))
         .child(tab(Icon::Settings, || t!("nav.settings"), Route::Settings))
 }

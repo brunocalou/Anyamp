@@ -40,8 +40,13 @@ keyring = { version = "3", features = ["apple-native"] }
 # Media keys and the system's Now Playing: MPRemoteCommandCenter.
 objc2 = "0.6"
 block2 = "0.6"
-objc2-foundation = { version = "0.3", features = ["NSString", "NSDictionary", "NSValue", "NSObject", "NSArray"] }
+objc2-foundation = { version = "0.3", features = ["NSString", "NSDictionary", "NSValue", "NSObject", "NSArray", "NSUUID"] }
 objc2-media-player = { version = "0.3", features = ["MPRemoteCommandCenter", "MPRemoteCommand", "MPRemoteCommandEvent", "MPNowPlayingInfoCenter", "MPMediaItem", "block2"] }
+# Hearing what the web views play (Spotify, YouTube) for the visualizers:
+# a Core Audio process tap on their audio (macOS 14.2+).
+objc2-core-audio = { version = "0.3", features = ["AudioHardware", "objc2", "block2", "objc2-foundation", "objc2-core-audio-types"] }
+objc2-core-audio-types = { version = "0.3", features = ["CoreAudioBaseTypes"] }
+objc2-core-foundation = { version = "0.3", features = ["CFString", "CFDictionary", "CFArray", "CFNumber"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # `webview`: WebKitGTK's web views (the providers' pages), which NSH leaves

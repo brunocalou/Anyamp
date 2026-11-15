@@ -17,7 +17,8 @@
     "skins": "Skins",
     "settings": "Ajustes",
     "video": "Vídeo",
-    "queue": "Fila"
+    "queue": "Fila",
+    "dj": "DJ"
   },
   "home": {
     "morning": "Bom dia",
@@ -58,7 +59,13 @@
     "title": "TOCANDO AGORA",
     "queue": "A seguir",
     "queue_empty": "A fila está vazia.",
-    "remove": "Remover da fila"
+    "remove": "Remover da fila",
+    "lyrics": "Letra",
+    "lyrics_nothing": "Nada tocando.",
+    "lyrics_failed": "Não foi possível carregar a letra.",
+    "lyrics_none": "Nenhuma letra encontrada para esta música.",
+    "instrumental": "Uma instrumental: sem letra para cantar junto.",
+    "lyrics_credit": "Letras do LRCLIB"
   },
   "player": {
     "cannot_play": "Esta faixa não pode ser tocada.",
@@ -93,7 +100,39 @@
     "new": "Nova playlist",
     "rename": "Renomear",
     "untitled": "Nova playlist",
-    "count_one": "1 faixa"
+    "count_one": "1 faixa",
+    "unsupported": "Esta fonte não faz isso com as playlists dela.",
+    "not_found": "Não foi possível encontrar esta playlist.",
+    "more_for_you": "Mais para você",
+    "imported": "“%{name}” importada para o Anyamp",
+    "empty_remote": "Esta playlist está vazia",
+    "empty_remote_body": "Adicione faixas pela Busca, no menu ⋯ de uma faixa.",
+    "saved_toast": "Salva na sua biblioteca do %{name}",
+    "unsaved_toast": "Removida da sua biblioteca do %{name}",
+    "added_to": "Adicionada a %{name}",
+    "deleted": "Playlist excluída",
+    "by": "de %{name}",
+    "retry": "Tentar de novo",
+    "yours": "Suas playlists",
+    "yours_at": "Suas playlists do %{name}",
+    "none_title": "Nenhuma playlist ainda",
+    "none_body_anyamp": "Crie uma aqui ou importe do Spotify ou do YouTube. Uma playlist do Anyamp junta faixas de qualquer fonte.",
+    "from": "Do %{name}",
+    "connect_title": "Conecte o %{name}",
+    "connect_body": "Entre no %{name} em Fontes para ver suas playlists e as sugestões dele.",
+    "none_at": "Ainda não há playlists na sua biblioteca do %{name}.",
+    "sign_in_for_yours": "Entre no %{name} em Fontes para ver suas próprias playlists.",
+    "suggested": "Sugeridas para você",
+    "subtitle": "Todas as playlists, do Anyamp e das suas fontes.",
+    "refresh": "Atualizar",
+    "delete_remote_body": "Ela também é excluída no %{name}. Não dá para desfazer.",
+    "kind_at": "Playlist do %{name}",
+    "open_imported": "Abrir no Anyamp",
+    "update_import": "Atualizar a cópia no Anyamp",
+    "import": "Importar para o Anyamp",
+    "save": "Salvar",
+    "saved_label": "Salva",
+    "open_failed": "Não foi possível abrir esta playlist"
   },
   "plugins": {
     "browser_failed": "Não foi possível abrir o navegador para entrar.",
@@ -270,7 +309,13 @@
     "nebula": "Nebulosa",
     "idle": "Toque algo para ver aqui.",
     "subtitle": "Vídeos e efeitos visuais que se mexem com a música.",
-    "open": "Abrir na tela de Vídeo"
+    "open": "Abrir na tela de Vídeo",
+    "waterfall": "Cascata",
+    "live": "Áudio ao vivo",
+    "listening": "Ouvindo…",
+    "stand_in": "Aproximado: o Anyamp não ouve esta fonte",
+    "paused": "Pausado",
+    "allow": "Permitir…"
   },
   "select": {
     "select": "Selecionar",
@@ -304,5 +349,16 @@
     "clear": "Limpar",
     "empty_title": "Nada na fila",
     "empty_body": "Toque algo ou adicione faixas com “Adicionar à fila”."
+  },
+  "dj": {
+    "empty": "Escolha uma música para pôr um disco",
+    "start_stop": "START/STOP",
+    "filter": "FILTRO",
+    "echo": "ECO",
+    "open": "Aberto",
+    "off": "Desligado",
+    "backspin": "BACKSPIN",
+    "pitch": "PITCH",
+    "limited": "Filtro e eco funcionam nas músicas que o próprio Anyamp toca (seus arquivos). Aqui o deck muda a velocidade, e puxar o disco para trás volta a música (em silêncio: a página não toca ao contrário)."
   }
 }

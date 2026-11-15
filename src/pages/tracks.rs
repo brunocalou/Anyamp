@@ -34,12 +34,15 @@ pub enum Context {
     Playlist(String),
     /// The play queue: its entries ([`player::queue_entries`]).
     Queue,
+    /// A playlist at a source ([`crate::remote`]): its entries can be
+    /// removed when the user can edit it there.
+    Remote { source: &'static str, id: String, editable: bool },
 }
 
 impl Context {
     /// Whether its order is the user's (and rows can be dragged).
     fn reorders(&self) -> bool {
-        !matches!(self, Context::Results)
+        !matches!(self, Context::Results | Context::Remote { .. })
     }
 
     /// Puts the list's tracks in a new order.
@@ -48,7 +51,7 @@ impl Context {
             Context::Library => library::reorder_tracks(new_order),
             Context::Playlist(id) => library::reorder_playlist(id, new_order),
             Context::Queue => player::reorder_queue(new_order),
-            Context::Results => {}
+            Context::Results | Context::Remote { .. } => {}
         }
     }
 }
@@ -254,9 +257,13 @@ fn action_bar(tracks: Memo<Vec<Track>>, context: Rc<Context>, selection: Selecti
                         }
                     });
                 }
-                Context::Results => {
+                Context::Results | Context::Remote { editable: false, .. } => {
                     let added = library::add_tracks(selection.selected_tracks(tracks));
                     toast::success(crate::ui::counted("select.saved", added));
+                }
+                Context::Remote { source, id, editable: true } => {
+                    crate::remote::remove_tracks(source, id.clone(), selection.selected_tracks(tracks));
+                    selection.ids.set(BTreeSet::new());
                 }
                 Context::Queue => {
                     player::remove_many(&player::entry_indices(&ids));
@@ -266,7 +273,7 @@ fn action_bar(tracks: Memo<Vec<Track>>, context: Rc<Context>, selection: Selecti
         }
     };
     let reorders = context.reorders();
-    let results = matches!(*context, Context::Results);
+    let results = matches!(*context, Context::Results | Context::Remote { editable: false, .. });
     view()
         .flex_row()
         .flex_wrap()
@@ -363,12 +370,45 @@ fn add_to_playlist_menu(tracks: Memo<Vec<Track>>, selection: Selection, none: im
                 }))
                 .into_element()
         }))
+        .child(dynamic(move || {
+            // The user's playlists at the sources of the selected tracks.
+            let picked = selection.selected_tracks(tracks);
+            let mut sources: Vec<&'static str> = Vec::new();
+            for t in &picked {
+                if let Some(p) = plugins::by_id(&t.source).filter(|p| p.playlist_caps().edit)
+                    && !sources.contains(&p.id())
+                {
+                    sources.push(p.id());
+                }
+            }
+            view()
+                .children(sources.into_iter().flat_map(move |source| source_playlist_rows(source, move || selection.selected_tracks(tracks))))
+                .into_element()
+        }))
         .child(menu_separator().h(px(1.0)).my_1().bg(move || tokens::border()))
         .child(menu_row(t!("playlists.new"), Icon::Plus, move || {
             let id = library::create_playlist(&t!("playlists.untitled"));
             library::add_to_playlist(&id, selection.selected_tracks(tracks));
             crate::shell::go(crate::shell::Route::Playlist(id));
         }))
+}
+
+/// "Add to …" rows for the user's editable playlists at `source` (read
+/// once, when a menu first needs them), each adding `picked()`'s tracks of
+/// that source.
+fn source_playlist_rows(source: &'static str, picked: impl Fn() -> Vec<Track> + Copy + 'static) -> Vec<AnyElement> {
+    crate::remote::load(source, false);
+    let Some(plugin) = plugins::by_id(source) else { return Vec::new() };
+    let lists = crate::remote::mine(source).ready().map(|l| l.iter().filter(|p| p.editable).cloned().collect::<Vec<_>>()).unwrap_or_default();
+    lists
+        .into_iter()
+        .map(|p| {
+            menu_row(t!("tracks.add_to", name = p.name.clone()), plugin.icon(), move || {
+                crate::remote::add_tracks(source, &p.id, &p.name, picked());
+            })
+            .into_element()
+        })
+        .collect()
 }
 
 fn row(tracks: Memo<Vec<Track>>, at: Position, context: Rc<Context>, wide: Memo<bool>, selection: Selection, list_drag: Drag) -> impl IntoElement {
@@ -680,6 +720,13 @@ fn more_menu(entry: Memo<Option<Track>>, context: Rc<Context>) -> impl IntoEleme
                 }))
                 .into_element()
         }))
+        .child(dynamic(move || {
+            let Some(source) = track.with(|t| t.as_ref().and_then(|t| plugins::by_id(&t.source))).filter(|p| p.playlist_caps().edit) else {
+                return view().into_element();
+            };
+            let picked = move || track.get_untracked().into_iter().collect::<Vec<_>>();
+            view().children(source_playlist_rows(source.id(), picked)).into_element()
+        }))
         .child(menu_row(t!("tracks.new_playlist_with"), Icon::Plus, move || {
             if let Some(t) = track.get_untracked() {
                 let id = library::create_playlist(&t.title);
@@ -689,7 +736,7 @@ fn more_menu(entry: Memo<Option<Track>>, context: Rc<Context>) -> impl IntoEleme
         }))
         .child(menu_separator().h(px(1.0)).my_1().bg(move || tokens::border()))
         .child(match (*context).clone() {
-            Context::Results => menu_row(t!("tracks.save_to_library"), Icon::Heart, move || {
+            Context::Results | Context::Remote { editable: false, .. } => menu_row(t!("tracks.save_to_library"), Icon::Heart, move || {
                 if let Some(t) = track.get_untracked() {
                     if library::add_tracks(vec![t]) > 0 {
                         crate::ui::toast::success(t!("tracks.saved"));
@@ -697,6 +744,20 @@ fn more_menu(entry: Memo<Option<Track>>, context: Rc<Context>) -> impl IntoEleme
                 }
             })
             .into_element(),
+            Context::Remote { source, id, editable: true } => view()
+                .child(menu_row(t!("tracks.save_to_library"), Icon::Heart, move || {
+                    if let Some(t) = track.get_untracked()
+                        && library::add_tracks(vec![t]) > 0
+                    {
+                        crate::ui::toast::success(t!("tracks.saved"));
+                    }
+                }))
+                .child(menu_row(t!("tracks.remove_from_playlist"), Icon::Trash, move || {
+                    if let Some(t) = track.get_untracked() {
+                        crate::remote::remove_tracks(source, id.clone(), vec![t]);
+                    }
+                }))
+                .into_element(),
             Context::Library => menu_row(t!("tracks.remove_from_library"), Icon::Trash, move || {
                 if let Some(t) = track.get_untracked() {
                     library::remove_track(&t.id);

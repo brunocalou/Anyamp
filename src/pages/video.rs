@@ -1,14 +1,19 @@
 //! The Video view, as Windows Media Player's Now Playing was: a stage that
 //! plays the track's video (a video file, YouTube's player) large, and
-//! otherwise shows visual effects that move with the music: bars, a
-//! scope, a radial burst and a nebula, drawn on a canvas from the audio
-//! engine's spectrum and waveform.
+//! otherwise shows effects drawn from the sound playing now
+//! ([`super::visuals`]): a spectrum, a scope, a halo around the cover, a
+//! nebula and a waterfall of the spectrum over time. A label on the stage
+//! says whether it hears the sound or stands in for it.
 
-use std::{f32::consts::TAU, time::Duration};
+use std::f32::consts::TAU;
 
-use nsh_core::prelude::*;
+use nsh_core::{
+    canvas::{CanvasGradient, Composite, LineCap},
+    prelude::*,
+};
 use serde::{Deserialize, Serialize};
 
+use super::visuals::{self, BANDS, Frame, HISTORY, Source, hue};
 use crate::{
     player::{self, Status},
     settings,
@@ -24,111 +29,178 @@ use crate::{
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Effect {
+    /// The spectrum's bars.
     #[default]
     Bars,
     Scope,
+    /// A halo of bars around the cover, throwing sparks on the beat.
     Radial,
     Nebula,
+    /// The spectrum over time.
+    Waterfall,
 }
 
-/// What the effects draw from, about 30 times a second.
-#[derive(Clone, Default)]
-struct Frame {
-    levels: Vec<f32>,
-    wave: Vec<f32>,
-    /// Seconds since the view opened.
-    time: f32,
-    /// Low, middle and high energy, 0..1.
-    bass: f32,
-    mid: f32,
-    high: f32,
+fn pt(x: f32, y: f32) -> Point<Points> {
+    point(px(x), px(y))
 }
 
-const BARS: usize = 48;
-
-fn hue(t: f32) -> f32 {
-    // Violet through magenta to rose, the brand's range, then on.
-    (0.74 + t * 0.32).fract()
-}
-
-fn draw(effect: Effect, f: &Frame, w: f32, h: f32) -> Painter {
+fn draw(effect: Effect, f: &Frame, w: f32, h: f32, cover: Option<&str>) -> Painter {
     let mut p = Painter::new();
     if w <= 0.0 || h <= 0.0 {
         return p;
     }
+    let short = w.min(h);
+    // A glow that swells on the beat, under every effect.
+    let glow = CanvasGradient::radial(pt(w / 2.0, h * 0.6), px(0.0), pt(w / 2.0, h * 0.6), px(w.max(h) * 0.7))
+        .add_color_stop(Percentage(0.0), hsla(hue(f.time * 0.02), 0.9, 0.45, 0.10 + f.beat * 0.22 + f.bass * 0.1))
+        .add_color_stop(Percentage(1.0), hsla(hue(f.time * 0.02), 0.9, 0.3, 0.0));
+    p = p.fill_style(glow).fill_rect(0.0, 0.0, w, h);
     match effect {
         Effect::Bars => {
-            let gap = 3.0;
-            let bw = (w - gap * (BARS as f32 + 1.0)) / BARS as f32;
-            let base = h * 0.72;
+            let n = BANDS as f32;
+            let gap = 2.0;
+            let bw = ((w - gap * (n + 1.0)) / n).max(1.0);
+            let horizon = h * 0.66;
+            let tall = horizon * 0.9;
+            p = p.save().shadow(hsla(hue(0.4), 0.9, 0.6, 0.55 + f.beat * 0.4), px(14.0 + f.beat * 16.0), pt(0.0, 0.0));
             for (i, l) in f.levels.iter().enumerate() {
                 let x = gap + i as f32 * (bw + gap);
-                let bh = (l * base * 0.95).max(2.0);
-                let c = hsla(hue(i as f32 / BARS as f32), 0.85, 0.6, 1.0);
+                let bh = (l * tall).max(2.0);
+                let t = i as f32 / n;
+                let fill = CanvasGradient::linear(pt(x, horizon), pt(x, horizon - tall))
+                    .add_color_stop(Percentage(0.0), hsla(hue(t), 0.9, 0.42, 1.0))
+                    .add_color_stop(Percentage(1.0), hsla(hue(t + 0.08), 0.95, 0.72, 1.0));
+                p = p.fill_style(fill).begin_path().round_rect(bounds(pt(x, horizon - bh), size(px(bw), px(bh))), px(bw.min(4.0) / 2.0)).fill();
+            }
+            p = p.restore();
+            for (i, (l, peak)) in f.levels.iter().zip(&f.peaks).enumerate() {
+                let x = gap + i as f32 * (bw + gap);
+                let t = i as f32 / n;
+                // The reflection on the floor, and the peak's cap.
+                let bh = (l * tall).max(2.0);
+                let floor = CanvasGradient::linear(pt(x, horizon + 3.0), pt(x, horizon + 3.0 + bh * 0.45))
+                    .add_color_stop(Percentage(0.0), hsla(hue(t), 0.9, 0.55, 0.28))
+                    .add_color_stop(Percentage(1.0), hsla(hue(t), 0.9, 0.55, 0.0));
                 p = p
-                    .fill_color(c)
-                    .begin_path()
-                    .round_rect(bounds(point(px(x), px(base - bh)), size(px(bw), px(bh))), px(bw.min(6.0) / 2.0))
-                    .fill()
-                    // The reflection on the floor.
-                    .fill_color(hsla(hue(i as f32 / BARS as f32), 0.85, 0.6, 0.18))
-                    .fill_rect(x, base + 4.0, bw, bh * 0.35);
+                    .fill_style(floor)
+                    .fill_rect(x, horizon + 3.0, bw, bh * 0.45)
+                    .fill_color(hsla(0.0, 0.0, 1.0, 0.85))
+                    .fill_rect(x, horizon - (peak * tall).max(2.0) - 5.0, bw, 2.5);
             }
         }
         Effect::Scope => {
             let mid = h / 2.0;
-            for (layer, (width, alpha, scale)) in [(10.0, 0.08, 1.15), (5.0, 0.2, 1.05), (2.2, 1.0, 1.0)].into_iter().enumerate() {
+            let n = f.wave.len().max(2);
+            p = p.line_cap(LineCap::Round).fill_color(hsla(0.0, 0.0, 1.0, 0.06)).fill_rect(0.0, mid, w, 1.0);
+            let count = f.trails.len();
+            for (k, wave) in f.trails.iter().enumerate() {
+                let newest = k + 1 == count;
+                let age = (count - 1 - k) as f32;
+                let alpha = if newest { 1.0 } else { 0.35 / (1.0 + age) };
                 let mut path = p
-                    .stroke_color(hsla(hue(0.25 + layer as f32 * 0.15 + f.time * 0.03), 0.9, 0.65, alpha))
-                    .line_width(width)
-                    .begin_path();
-                let n = f.wave.len().max(2);
-                for (i, s) in f.wave.iter().enumerate() {
+                    .save()
+                    .stroke_color(hsla(hue(0.2 + f.time * 0.03 + age * 0.04), 0.95, 0.66, alpha))
+                    .line_width(if newest { 2.6 + f.beat * 2.0 } else { 1.6 });
+                if newest {
+                    path = path.shadow(hsla(hue(0.25 + f.time * 0.03), 1.0, 0.6, 0.9), px(16.0 + f.beat * 18.0), pt(0.0, 0.0));
+                }
+                path = path.begin_path();
+                for (i, s) in wave.iter().enumerate() {
                     let x = i as f32 / (n - 1) as f32 * w;
-                    let y = mid + s * h * 0.38 * scale * (1.0 + f.bass * 0.4);
+                    let y = mid + s * h * 0.4 * (1.0 + f.bass * 0.5) + age * 3.0;
                     path = if i == 0 { path.move_to(x, y) } else { path.line_to(x, y) };
                 }
-                p = path.stroke();
+                p = path.stroke().restore();
             }
         }
         Effect::Radial => {
             let (cx, cy) = (w / 2.0, h / 2.0);
-            let r0 = w.min(h) * (0.16 + f.bass * 0.06);
-            p = p
-                .fill_color(hsla(hue(f.time * 0.05), 0.8, 0.55, 0.25 + f.bass * 0.3))
-                .begin_path()
-                .arc(cx, cy, r0 * 0.92, 0.0, TAU)
-                .fill();
-            let spokes = 96;
+            let r0 = short * (0.17 + f.bass * 0.03 + f.beat * 0.015);
+            // Bars all around, mirrored so the lows meet at the top.
+            let spokes = BANDS * 2;
+            p = p.save().line_cap(LineCap::Round).shadow(hsla(hue(0.3), 1.0, 0.6, 0.8), px(10.0 + f.beat * 14.0), pt(0.0, 0.0));
             for i in 0..spokes {
-                let l = f.levels.get((i % (spokes / 2)) * f.levels.len() / (spokes / 2)).copied().unwrap_or(0.0);
-                let a = i as f32 / spokes as f32 * TAU + f.time * 0.25;
-                let len = r0 * 0.15 + l * w.min(h) * 0.32;
+                let band = if i < BANDS { i } else { spokes - 1 - i };
+                let l = f.levels.get(band).copied().unwrap_or(0.0);
+                let a = i as f32 / spokes as f32 * TAU - TAU / 4.0 + f.time * 0.08;
+                let len = short * 0.012 + l * short * 0.26;
                 let (s, c) = a.sin_cos();
+                let inner = r0 * 1.08;
                 p = p
-                    .stroke_color(hsla(hue(i as f32 / spokes as f32), 0.9, 0.62, 0.95))
-                    .line_width(3.0)
+                    .stroke_color(hsla(hue(band as f32 / BANDS as f32), 0.95, 0.62, 0.95))
+                    .line_width((TAU * inner / spokes as f32 * 0.55).max(2.0))
                     .begin_path()
-                    .move_to(cx + c * r0, cy + s * r0)
-                    .line_to(cx + c * (r0 + len), cy + s * (r0 + len))
+                    .move_to(cx + c * inner, cy + s * inner)
+                    .line_to(cx + c * (inner + len), cy + s * (inner + len))
                     .stroke();
             }
+            p = p.restore();
+            // The cover, turning slowly, in a ring that flashes on the beat.
+            p = p.save().translate(cx, cy).rotate(f.time * 0.15).begin_path().arc(0.0, 0.0, r0, 0.0, TAU).clip();
+            p = match cover {
+                Some(uri) => p.draw_image_part(uri, visuals::cover_crop(uri, r0 * 2.0, r0 * 2.0), bounds(pt(-r0, -r0), size(px(r0 * 2.0), px(r0 * 2.0)))),
+                None => p
+                    .fill_style(
+                        CanvasGradient::linear(pt(-r0, -r0), pt(r0, r0))
+                            .add_color_stop(Percentage(0.0), hsla(hue(0.0), 0.85, 0.5, 1.0))
+                            .add_color_stop(Percentage(1.0), hsla(hue(0.6), 0.85, 0.55, 1.0)),
+                    )
+                    .fill_rect(-r0, -r0, r0 * 2.0, r0 * 2.0),
+            };
+            p = p
+                .restore()
+                .stroke_color(hsla(0.0, 0.0, 1.0, 0.25 + f.beat * 0.6))
+                .line_width(2.0 + f.beat * 3.0)
+                .begin_path()
+                .arc(cx, cy, r0, 0.0, TAU)
+                .stroke();
+            // Sparks the beats threw.
+            p = p.save().composite(Composite::Lighter);
+            for s in &f.sparks {
+                let d = r0 + s.distance * short * 0.6;
+                let (sn, cs) = s.angle.sin_cos();
+                p = p
+                    .fill_color(hsla(hue(s.hue), 1.0, 0.65, s.life * 0.9))
+                    .begin_path()
+                    .arc(cx + cs * d, cy + sn * d, 1.0 + s.life * 2.5, 0.0, TAU)
+                    .fill();
+            }
+            p = p.restore();
         }
         Effect::Nebula => {
-            let blobs = [(f.bass, 0.0_f32, 0.45), (f.mid, 2.1, 0.32), (f.high, 4.2, 0.22), (f.mid * 0.8, 1.0, 0.28), (f.bass * 0.7, 3.3, 0.36)];
+            p = p.save().composite(Composite::Lighter);
+            let blobs = [(f.bass, 0.0_f32, 0.55), (f.mid, 2.1, 0.42), (f.high, 4.2, 0.3), (f.mid * 0.8, 1.0, 0.36), (f.bass * 0.7, 3.3, 0.46)];
             for (i, (energy, phase, radius)) in blobs.into_iter().enumerate() {
-                let t = f.time * (0.18 + i as f32 * 0.05) + phase;
-                let x = w / 2.0 + t.cos() * w * 0.22;
-                let y = h / 2.0 + (t * 1.3).sin() * h * 0.2;
-                let r = w.min(h) * radius * (0.7 + energy * 0.8);
-                // Soft edges: rings fading out.
-                for ring in 0..6 {
-                    let k = 1.0 - ring as f32 / 6.0;
-                    p = p
-                        .fill_color(hsla(hue(i as f32 * 0.17 + f.time * 0.02), 0.85, 0.6, 0.05 + energy * 0.06))
-                        .begin_path()
-                        .arc(x, y, r * k, 0.0, TAU)
-                        .fill();
+                let t = f.time * (0.16 + i as f32 * 0.05) + phase;
+                let x = w / 2.0 + t.cos() * w * 0.24;
+                let y = h / 2.0 + (t * 1.3).sin() * h * 0.22;
+                let r = short * radius * (0.6 + energy * 0.9 + f.beat * 0.15);
+                let cloud = CanvasGradient::radial(pt(x, y), px(0.0), pt(x, y), px(r))
+                    .add_color_stop(Percentage(0.0), hsla(hue(i as f32 * 0.17 + f.time * 0.02), 0.95, 0.6, 0.35 + energy * 0.4))
+                    .add_color_stop(Percentage(1.0), hsla(hue(i as f32 * 0.17 + f.time * 0.02), 0.95, 0.4, 0.0));
+                p = p.fill_style(cloud).fill_rect(x - r, y - r, r * 2.0, r * 2.0);
+            }
+            // Stars that brighten with the highs.
+            for k in 0..60 {
+                let seed = (k as f32 * 12.9898).sin() * 43758.547;
+                let (sx, sy) = (seed.fract().abs() * w, (seed * 1.7).fract().abs() * h);
+                let tw = ((f.time * (0.5 + seed.fract().abs()) + k as f32).sin() * 0.5 + 0.5) * (0.2 + f.high * 1.2);
+                p = p.fill_color(hsla(0.0, 0.0, 1.0, tw.min(0.9))).fill_rect(sx, sy, 1.6, 1.6);
+            }
+            p = p.restore();
+        }
+        Effect::Waterfall => {
+            let rows = f.history.len();
+            let cw = w / BANDS as f32;
+            let rh = h / HISTORY as f32;
+            // Newest at the bottom; time climbs.
+            for (k, row) in f.history.iter().enumerate() {
+                let y = h - (rows - k) as f32 * rh;
+                for (i, l) in row.iter().enumerate() {
+                    if *l < 0.06 {
+                        continue;
+                    }
+                    p = p.fill_color(hsla(hue(0.05 + l * 0.7), 0.95, 0.12 + l * 0.55, 0.35 + l * 0.65)).fill_rect(i as f32 * cw, y, cw + 0.5, rh + 0.5);
                 }
             }
         }
@@ -136,59 +208,9 @@ fn draw(effect: Effect, f: &Frame, w: f32, h: f32) -> Painter {
     p
 }
 
-/// Bars of their own for sources the engine does not hear (Spotify,
-/// YouTube): the stage still moves with the beat it guesses.
-fn synthetic(time: f32) -> (Vec<f32>, Vec<f32>) {
-    let beat = (time * 2.1 * TAU).sin().max(0.0).powf(3.0);
-    let levels = (0..BARS)
-        .map(|i| {
-            let x = i as f32 / BARS as f32;
-            ((0.5 + 0.25 * (time * (1.3 + x * 3.0) + x * 9.0).sin()) * (1.0 - x * 0.6) + beat * (1.0 - x) * 0.4).clamp(0.0, 1.0)
-        })
-        .collect();
-    let wave = (0..256).map(|i| (time * 6.0 + i as f32 * 0.12).sin() * (0.4 + beat * 0.3)).collect();
-    (levels, wave)
-}
-
-fn energy(levels: &[f32], from: f32, to: f32) -> f32 {
-    let n = levels.len();
-    let (a, b) = ((from * n as f32) as usize, ((to * n as f32) as usize).max(1).min(n));
-    if a >= b {
-        return 0.0;
-    }
-    levels[a..b].iter().sum::<f32>() / (b - a) as f32
-}
-
 pub fn page() -> impl IntoElement {
     let effect = computed(|| settings::get(|s| s.video_effect));
-    let frame = signal_with(Frame::default(), SignalEquals::Never);
-    let started = nsh_core::time::unix_ms();
-    set_interval(Duration::from_millis(33), move || {
-        let playing = untracked(player::status) == Status::Playing;
-        let time = ((nsh_core::time::unix_ms() - started) / 1000.0) as f32;
-        let (levels, wave) = if !playing {
-            (vec![0.02; BARS], vec![0.0; 256])
-        } else if untracked(player::media).processed {
-            (crate::audio::spectrum(BARS), crate::audio::waveform(256))
-        } else {
-            synthetic(time)
-        };
-        // Levels fall softly and rise at once.
-        let previous = frame.with_untracked(|f| f.levels.clone());
-        let levels: Vec<f32> = levels
-            .iter()
-            .enumerate()
-            .map(|(i, l)| l.max(previous.get(i).copied().unwrap_or(0.0) * 0.86))
-            .collect();
-        frame.set(Frame {
-            bass: energy(&levels, 0.0, 0.15),
-            mid: energy(&levels, 0.15, 0.55),
-            high: energy(&levels, 0.55, 1.0),
-            levels,
-            wave,
-            time,
-        });
-    });
+    let frame = visuals::frames();
     let stage_size = signal((0.0_f32, 0.0_f32));
     let showing_video = move || player::video().is_some() || player::embed().is_some();
     let idle = move || player::current().is_none() || player::status() == Status::Idle;
@@ -198,6 +220,7 @@ pub fn page() -> impl IntoElement {
         Segment { value: Effect::Scope, label: Box::new(|| t!("video.scope")), icon: None },
         Segment { value: Effect::Radial, label: Box::new(|| t!("video.radial")), icon: None },
         Segment { value: Effect::Nebula, label: Box::new(|| t!("video.nebula")), icon: Some(Icon::Sparkles) },
+        Segment { value: Effect::Waterfall, label: Box::new(|| t!("video.waterfall")), icon: None },
     ];
     view()
         .flex_1()
@@ -239,15 +262,18 @@ pub fn page() -> impl IntoElement {
                 .overflow_hidden()
                 .bg(black())
                 .on_layout(move |b: &Bounds<Points>| stage_size.set((b.size.width.0, b.size.height.0)))
+                .child(visuals::cover_probe())
                 .bind_motion(&motion::entering(motion::grow(0.97, motion::SLOWER, 0.0)))
                 .child(when(move || !showing_video(), move || {
                     canvas(move || {
                         let (w, h) = stage_size.get();
-                        frame.with(|f| draw(effect.get(), f, w, h))
+                        let cover = visuals::cover_uri();
+                        frame.with(|f| draw(effect.get(), f, w, h, cover.as_deref()))
                     })
                     .absolute()
                     .inset_0()
                 }))
+                .child(when(move || !showing_video() && !idle(), move || source_label(frame)))
                 .child(when(move || idle() && !showing_video(), || {
                     view()
                         .absolute()
@@ -276,9 +302,51 @@ fn effects_clone(effects: &[Segment<Effect>]) -> Vec<Segment<Effect>> {
                     Effect::Scope => t!("video.scope"),
                     Effect::Radial => t!("video.radial"),
                     Effect::Nebula => t!("video.nebula"),
+                    Effect::Waterfall => t!("video.waterfall"),
                 }),
                 icon: s.icon,
             }
         })
         .collect()
+}
+
+/// Where the stage's sound comes from: heard, being listened for, or a
+/// stand-in (with the way to let Anyamp hear it).
+fn source_label(frame: Signal<Frame>) -> impl IntoElement {
+    let source = computed(move || frame.with(|f| f.source));
+    let line = move || match source.get() {
+        Source::Engine | Source::System => t!("video.live"),
+        Source::Waiting => t!("video.listening"),
+        Source::StandIn => t!("video.stand_in"),
+        Source::Silent => t!("video.paused"),
+    };
+    let dot = move || match source.get() {
+        Source::Engine | Source::System => tokens::success(),
+        Source::Waiting => tokens::warning(),
+        _ => tokens::muted_foreground(),
+    };
+    view()
+        .absolute()
+        .top(px(14.0))
+        .right(px(14.0))
+        .flex_row()
+        .items_center()
+        .gap_2()
+        .px_3()
+        .py(px(6.0))
+        .rounded_full()
+        .bg(black().opacity(0.45))
+        .child(view().size(px(7.0)).rounded_full().bg(dot).transition_all().duration(motion::BASE))
+        .child(text(line).text_size(px(12.0)).font_weight(FontWeight::MEDIUM).text_color(white().opacity(0.85)))
+        .child(when(move || source.get() == Source::StandIn, || {
+            nsh_base::button()
+                .on_press(|| {
+                    spawn(async {
+                        let _ = open_url("x-apple.systempreferences:com.apple.preference.security?Privacy_AudioCapture").await;
+                    });
+                })
+                .accessibility_label(t!("video.allow"))
+                .cursor_pointer()
+                .child(text(t!("video.allow")).text_size(px(12.0)).font_weight(FontWeight::SEMIBOLD).text_color(white()))
+        }))
 }

@@ -175,6 +175,7 @@ pub fn create_playlist(name: &str) -> String {
             track_ids: Vec::new(),
             created_ms: nsh_core::time::unix_ms() as u64,
             tracks: Vec::new(),
+            origin: None,
         })
     });
     save_playlists();
@@ -197,6 +198,37 @@ pub fn rename_playlist(id: &str, name: &str) {
 pub fn delete_playlist(id: &str) {
     store().playlists.update(|p| p.retain(|p| p.id != id));
     save_playlists();
+}
+
+/// The Anyamp playlist imported from playlist `id` at `source` (tracked).
+pub fn imported(source: &str, id: &str) -> Option<String> {
+    store().playlists.with(|p| {
+        p.iter()
+            .find(|p| p.origin.as_ref().is_some_and(|o| o.source == source && o.id == id))
+            .map(|p| p.id.clone())
+    })
+}
+
+/// Copies a source's playlist into Anyamp: a new playlist, or the one an
+/// earlier import made, which gains the tracks it lacks (tracks the user
+/// added from elsewhere stay). Its id.
+pub fn import_playlist(name: &str, tracks: Vec<Track>, source: &str, from: &str) -> String {
+    // Entries are the source's; an Anyamp playlist holds plain tracks.
+    let tracks: Vec<Track> = tracks.into_iter().map(|t| Track { entry: None, ..t }).collect();
+    let id = match untracked(|| imported(source, from)) {
+        Some(id) => id,
+        None => {
+            let id = create_playlist(name);
+            store().playlists.update(|p| {
+                if let Some(p) = p.iter_mut().find(|p| p.id == id) {
+                    p.origin = Some(crate::model::Origin { source: source.to_owned(), id: from.to_owned() });
+                }
+            });
+            id
+        }
+    };
+    add_to_playlist(&id, tracks);
+    id
 }
 
 /// Adds `tracks` to playlist `id` (and to the library, for tracks found at
@@ -345,6 +377,7 @@ fn scan(paths: Vec<std::path::PathBuf>, covers: Option<std::path::PathBuf>) -> V
                 artwork,
                 locator,
                 added_ms: now,
+                entry: None,
             })
         })
         .collect()
@@ -384,6 +417,7 @@ pub async fn import_local_tracks() -> Result<(usize, Vec<Track>), String> {
             artwork: None,
             locator: key,
             added_ms: now,
+            entry: None,
         });
     }
     Ok((add_tracks(tracks.clone()), tracks))

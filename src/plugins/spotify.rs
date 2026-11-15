@@ -10,9 +10,12 @@ use nsh_core::prelude::*;
 use serde_json::Value;
 
 use super::{
-    AuthKind, ConfigField, Engine, LocalFuture, Plugin, RemoteCommand, RemoteState, http, oauth,
+    AuthKind, ConfigField, Engine, LocalFuture, PlaylistCaps, Plugin, RemoteCommand, RemoteState, http, oauth,
 };
-use crate::{model::Track, ui::icons::Icon};
+use crate::{
+    model::{RemotePlaylist, Shelf, Track},
+    ui::icons::Icon,
+};
 
 pub struct Spotify;
 
@@ -33,7 +36,7 @@ pub static WEB: super::webapp::App = super::webapp::App {
 const BOOT: &str = r#"
 (function () {
   if (window.__anyamp) return;
-  const st = { token: null, device: null };
+  const st = { token: null, device: null, gql: null, seen: {}, hashes: null };
   const grab = (url, headers, body) => {
     try {
       url = String(url || '');
@@ -58,6 +61,17 @@ const BOOT: &str = r#"
       url = String(typeof input === 'string' ? input : (input && input.url) || '');
       const h = (init && init.headers) || (input && input.headers);
       grab(url, h, init && typeof init.body === 'string' ? init.body : null);
+      // The page's own GraphQL calls: where they go and with which
+      // headers (its session), to make the same calls ([`gql`]).
+      if (/pathfinder\/v\d+\/query/.test(url) && h && !st.mine) {
+        const plain = {};
+        if (typeof Headers !== 'undefined' && h instanceof Headers) h.forEach((v, k) => { plain[k] = v; });
+        else if (Array.isArray(h)) for (const [k, v] of h) plain[String(k).toLowerCase()] = v;
+        else for (const k in h) plain[k.toLowerCase()] = h[k];
+        if (plain.authorization) st.gql = { url: url.split('?')[0], headers: plain };
+        const body = init && typeof init.body === 'string' ? JSON.parse(init.body) : null;
+        if (body && body.operationName) st.seen[body.operationName] = body.variables;
+      }
     } catch (e) {}
     const p = f.apply(this, arguments);
     // The web player's own queries (search, the library): their tracks.
@@ -69,23 +83,50 @@ const BOOT: &str = r#"
     }
     return p;
   };
+  // The image of `sources` closest above `min` pixels wide.
+  const cover = (sources, min) => {
+    const s = (sources || []).slice().sort((a, b) => (a.width || 0) - (b.width || 0));
+    return (s.find(x => (x.width || 0) >= min) || s[s.length - 1] || {}).url || null;
+  };
+  // A GraphQL `Track` as Anyamp reads it.
+  const trackOf = (o) => {
+    if (!o || o.__typename !== 'Track' || typeof o.uri !== 'string' || !o.name) return null;
+    const artists = ((o.artists || {}).items || []).map(a => a && a.profile && a.profile.name).filter(Boolean).join(', ');
+    const album = o.albumOfTrack || {};
+    const ms = (o.duration && o.duration.totalMilliseconds) || (o.trackDuration && o.trackDuration.totalMilliseconds) || null;
+    return { uri: o.uri, id: o.uri.split(':').pop(), name: o.name, artists, album: album.name || '', cover: cover((album.coverArt || {}).sources, 200), ms };
+  };
   const collect = (root) => {
     const out = [], seen = new Set();
     const walk = (o, depth) => {
       if (!o || typeof o !== 'object' || depth > 40) return;
-      if (o.__typename === 'Track' && typeof o.uri === 'string' && o.name && !seen.has(o.uri)) {
-        seen.add(o.uri);
-        const artists = ((o.artists || {}).items || []).map(a => a && a.profile && a.profile.name).filter(Boolean).join(', ');
-        const album = o.albumOfTrack || {};
-        const sources = ((album.coverArt || {}).sources || []).slice().sort((a, b) => (a.width || 0) - (b.width || 0));
-        const cover = (sources.find(x => (x.width || 0) >= 200) || sources[sources.length - 1] || {}).url || null;
-        const ms = (o.duration && o.duration.totalMilliseconds) || (o.trackDuration && o.trackDuration.totalMilliseconds) || null;
-        out.push({ uri: o.uri, id: o.uri.split(':').pop(), name: o.name, artists, album: album.name || '', cover, ms });
+      if (o.__typename === 'Track' && typeof o.uri === 'string' && !seen.has(o.uri)) {
+        const t = trackOf(o);
+        if (t) { seen.add(o.uri); out.push(t); }
       }
       for (const k in o) walk(o[k], depth + 1);
     };
     walk(root, 0);
     return out;
+  };
+  // Descriptions come as HTML (links to other playlists).
+  const plain = (s) => String(s || '').replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&#x27;|&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+  // A GraphQL `Playlist` (or the Liked Songs pseudo playlist) as Anyamp
+  // reads it.
+  const listOf = (d) => {
+    if (!d) return null;
+    if (d.__typename === 'PseudoPlaylist' && d.uri === 'spotify:collection:tracks') {
+      return { id: d.uri, name: d.name || 'Liked Songs', description: '', owner: '', cover: cover(d.image && d.image.sources, 300), count: d.count || null, editable: false, owned: true, fixed: true };
+    }
+    if (d.__typename !== 'Playlist' || !d.uri) return null;
+    const caps = d.currentUserCapabilities || {};
+    const image = (d.images && d.images.items && d.images.items[0]) || {};
+    const owner = d.ownerV2 && d.ownerV2.data;
+    return {
+      id: d.uri, name: d.name || '', description: plain(d.description), owner: (owner && owner.name) || '',
+      cover: cover(image.sources, 300), count: (d.content && d.content.totalCount) || null,
+      editable: !!caps.canEditItems, owned: !!(caps.canEditMetadata || caps.canEditItems),
+    };
   };
   const go = (path) => {
     if (location.pathname !== path) {
@@ -107,7 +148,39 @@ const BOOT: &str = r#"
   const label = (e) => (e && (e.getAttribute('aria-label') || '')) || '';
   const isPause = (s) => /pause|pausar|pausa/i.test(s);
   const clock = (s) => { const p = String(s || '').trim().split(':').map(x => parseInt(x, 10)); if (!p.length || p.some(isNaN)) return null; return p.reduce((a, x) => a * 60 + x, 0) * 1000; };
-  const nowPlaying = () => { const a = document.querySelector('[data-testid="now-playing-widget"] a[href*="/track/"], [data-testid="context-item-link"][href*="/track/"]'); return a ? a.getAttribute('href').split('/track/').pop().split('?')[0] : null; };
+  // The playing track, as the page tells the system (title and artist):
+  // the player bar no longer links to the track itself.
+  const playingNow = () => {
+    const m = navigator.mediaSession && navigator.mediaSession.metadata;
+    return m && m.title ? m.title + '\u0001' + (m.artist || '') : null;
+  };
+  // Spotify plays on after a track (its queue, autoplay); Anyamp's queue
+  // decides what is next. Once the asked-for track plays, any other one is
+  // paused within a moment and reported as the end.
+  const guard = () => {
+    if (!st.actual || st.moved) return;
+    const current = playingNow();
+    // The player bar changes first: another length, or the clock back at
+    // the start right after the end (not after a seek).
+    const pos = clock((btn('playback-position') || {}).textContent);
+    const dur = clock((btn('playback-duration') || {}).textContent);
+    const wrapped = st.lastPos != null && st.actualDur && st.lastPos >= st.actualDur - 4000 && pos != null && pos < 2500 && Date.now() - (st.seekAt || 0) > 1500;
+    st.lastPos = pos;
+    if ((current && current !== st.actual) || (dur && st.actualDur && dur !== st.actualDur) || wrapped) {
+      st.moved = true;
+      const b = btn('control-button-playpause');
+      if (b && isPause(label(b))) b.click();
+    }
+  };
+  setInterval(guard, 300);
+  // And at once, when the page names the next track to the system.
+  try {
+    const d = Object.getOwnPropertyDescriptor(MediaSession.prototype, 'metadata');
+    if (d && d.set) Object.defineProperty(MediaSession.prototype, 'metadata', {
+      configurable: true, enumerable: d.enumerable, get: d.get,
+      set(v) { d.set.call(this, v); guard(); },
+    });
+  } catch (e) {}
   const setRange = (input, value) => {
     if (!input) return false;
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
@@ -122,10 +195,47 @@ const BOOT: &str = r#"
     if (String(k).toLowerCase() === 'authorization') grab(this.__u, { authorization: v });
     return setHeader.apply(this, arguments);
   };
+  // The player's media element (often outside the page), for the deck.
+  const mplay = HTMLMediaElement.prototype.play;
+  HTMLMediaElement.prototype.play = function () { st.media = this; return mplay.apply(this, arguments); };
   const sleep = (ms) => new Promise(r => setTimeout(r, ms));
   const until = async (f, ms) => { const end = Date.now() + ms; while (Date.now() < end) { const v = f(); if (v) return v; await sleep(250); } return null; };
   window.__anyamp = {
     st,
+    // The web player's GraphQL operations by name: their persisted-query
+    // hashes, read from its own scripts (they change with its releases).
+    async hashes() {
+      if (st.hashes) return st.hashes;
+      const found = {};
+      const re = /"([A-Za-z0-9_]+)","(?:query|mutation)","([0-9a-f]{64})"/g;
+      for (const s of document.scripts) {
+        if (!s.src) continue;
+        try { const t = await (await f.call(window, s.src)).text(); let m; while ((m = re.exec(t))) found[m[1]] = m[2]; } catch (e) {}
+      }
+      if (Object.keys(found).length) st.hashes = found;
+      return found;
+    },
+    // Runs one of them with the page's session.
+    async gql(op, variables) {
+      const hash = (await this.hashes())[op];
+      if (!hash) throw new Error('Spotify changed (' + op + ')');
+      const c = await until(() => st.gql, 20000);
+      if (!c) throw new Error('Spotify is not ready');
+      st.mine = true;
+      let r;
+      try {
+        r = await f.call(window, c.url, {
+          method: 'POST',
+          headers: Object.assign({}, c.headers, { 'content-type': 'application/json;charset=UTF-8' }),
+          body: JSON.stringify({ variables, operationName: op, extensions: { persistedQuery: { version: 1, sha256Hash: hash } } }),
+        });
+      } finally { st.mine = false; }
+      const j = await r.json().catch(() => null);
+      if (r.status === 401) st.gql = null;
+      if (!r.ok) throw new Error('Spotify (' + r.status + ')');
+      if (j && j.errors && j.errors.length && !j.data) throw new Error(j.errors[0].message);
+      return j;
+    },
     async api(method, path, body) {
       const token = await until(() => st.token, 20000);
       if (!token) return { status: 401, body: null };
@@ -153,25 +263,141 @@ const BOOT: &str = r#"
       return d ? d.id : null;
     },
     search(q) { return fromPage('/search/' + encodeURIComponent(q) + '/tracks'); },
-    liked() { return fromPage('/collection/tracks'); },
+    // Every liked song, page by page (the Liked Songs page, if Spotify
+    // changed its query).
+    async liked() {
+      try {
+        const out = [];
+        for (let offset = 0; offset < 5000; offset += 50) {
+          const j = await this.gql('fetchLibraryTracks', { offset, limit: 50 });
+          const page = j && j.data && j.data.me && j.data.me.library && j.data.me.library.tracks;
+          const items = (page && page.items) || [];
+          for (const it of items) { const t = trackOf(it.track && it.track.data); if (t) out.push(t); }
+          if (items.length < 50 || (page.totalCount && offset + 50 >= page.totalCount)) break;
+        }
+        return out;
+      } catch (e) {
+        return fromPage('/collection/tracks');
+      }
+    },
+    // The playlists in the user's library (folders flattened), with Liked
+    // Songs first.
+    async playlists() {
+      const out = [];
+      for (let offset = 0; offset < 1000; offset += 50) {
+        const j = await this.gql('libraryV3', { filters: ['Playlists'], order: null, textFilter: '', features: ['LIKED_SONGS', 'YOUR_EPISODES'], limit: 50, offset, flatten: true, expandedFolders: [], folderUri: null, includeFoldersWhenFlattening: false });
+        const lib = j && j.data && j.data.me && j.data.me.libraryV3;
+        const items = (lib && lib.items) || [];
+        for (const it of items) { const p = listOf(it.item && it.item.data); if (p) out.push(p); }
+        if (items.length < 50 || offset + 50 >= (lib.totalCount || 0)) break;
+      }
+      return out;
+    },
+    // The home page's rows of playlists: the titled ones, then the rest
+    // together (untitled).
+    async suggested() {
+      const spt = (document.cookie.match(/(?:^|; )sp_t=([^;]+)/) || [])[1] || '';
+      const seen = st.seen.home || {};
+      const j = await this.gql('home', {
+        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, sp_t: seen.sp_t || spt, facet: '', sectionItemsLimit: 20,
+        homeEndUserIntegration: seen.homeEndUserIntegration || 'INTEGRATION_WEB_PLAYER', includeEpisodeContentRatingsV2: false, includeHomeChapterVideoCards: false,
+      });
+      const sections = (((j.data || {}).home || {}).sectionContainer || {}).sections;
+      const out = [], more = [], taken = new Set();
+      for (const s of (sections && sections.items) || []) {
+        const title = (s.data && s.data.title && (s.data.title.transformedLabel || s.data.title.text)) || '';
+        const lists = ((s.sectionItems && s.sectionItems.items) || [])
+          .map(i => listOf(i.content && i.content.data))
+          .filter(p => p && p.id !== 'spotify:collection:tracks' && !taken.has(p.id));
+        if (!lists.length) continue;
+        lists.forEach(p => taken.add(p.id));
+        if (title && s.data.__typename === 'HomeGenericSectionData') out.push({ title, playlists: lists });
+        else more.push(...lists);
+      }
+      if (more.length) out.push({ title: '', playlists: more });
+      return out;
+    },
+    // A playlist and its tracks (each with its entry's uid).
+    async playlist(uri) {
+      if (uri === 'spotify:collection:tracks') {
+        const tracks = await this.liked();
+        return { meta: { id: uri, name: 'Liked Songs', description: '', owner: '', cover: 'https://misc.scdn.co/liked-songs/liked-songs-640.png', count: tracks.length, editable: false, owned: true, saved: true, fixed: true }, tracks };
+      }
+      let meta = null;
+      const tracks = [];
+      for (let offset = 0; offset < 5000; offset += 100) {
+        const j = await this.gql('fetchPlaylist', { uri, offset, limit: 100, enableWatchFeedEntrypoint: false });
+        const p = j && j.data && j.data.playlistV2;
+        if (!p || p.__typename !== 'Playlist') throw new Error((p && p.message) || 'Spotify could not open this playlist');
+        if (!meta) { meta = listOf(p); meta.saved = p.following === true; }
+        const items = (p.content && p.content.items) || [];
+        for (const it of items) {
+          const t = trackOf(it.itemV2 && it.itemV2.data);
+          if (t) { t.uid = it.uid; tracks.push(t); }
+        }
+        if (items.length < 100 || offset + 100 >= ((p.content && p.content.totalCount) || 0)) break;
+      }
+      return { meta, tracks };
+    },
+    // A mutation: its answer names an error type when it failed.
+    async mutate(op, variables) {
+      const j = await this.gql(op, variables);
+      const r = j && j.data && Object.values(j.data)[0];
+      if (r && r.message && !/Payload|Success/.test(r.__typename || '')) throw new Error(r.message);
+      return true;
+    },
+    addTo(uri, uris) { return this.mutate('addToPlaylist', { playlistUri: uri, playlistItemUris: uris, newPosition: { moveType: 'BOTTOM_OF_PLAYLIST', fromUid: null } }); },
+    removeFrom(uri, uids) { return this.mutate('removeFromPlaylist', { playlistUri: uri, uids }); },
+    follow(uri, on) { return this.mutate(on ? 'addToLibrary' : 'removeFromLibrary', { libraryItemUris: [uri] }); },
     async play(id) {
       st.expect = id;
+      st.actual = null;
+      st.moved = false;
       go('/track/' + id);
       const since = Date.now();
       const b = await until(() => document.querySelector('[data-testid="action-bar-row"] [data-testid="play-button"]') && location.pathname === '/track/' + id ? document.querySelector('[data-testid="action-bar-row"] [data-testid="play-button"]') : null, 15000);
       if (!b) return false;
       await sleep(400);
+      const before = playingNow();
       if (!isPause(label(b))) b.click();
+      // What plays once it started (a relinked track has its own title):
+      // the first track the page names after the press (the same one, when
+      // it was already playing).
+      (async () => {
+        await until(() => playingNow() && playingNow() !== before, 8000);
+        await sleep(300);
+        if (st.expect === id) {
+          st.lastPos = null;
+          st.actualDur = null;
+          st.actual = playingNow();
+          // Its length once the bar surely shows it.
+          await sleep(1500);
+          if (st.expect === id && !st.moved) st.actualDur = clock((btn('playback-duration') || {}).textContent);
+        }
+      })();
       return Date.now() - since;
     },
     toggle(want) { const b = btn('control-button-playpause'); if (!b) return false; if (isPause(label(b)) !== want) b.click(); return true; },
-    seek(ms) { const bar = btn('playback-progressbar'); const input = bar && bar.querySelector('input[type="range"]'); if (!input) return false; return setRange(input, ms); },
+    // The DJ deck: the track's speed, its pitch with it; held still, it
+    // pauses (the page's own button, so the player keeps up).
+    rate(x) {
+      const m = st.media || document.querySelector('video, audio');
+      if (!m) return false;
+      m.preservesPitch = false;
+      if (x < 0.07) { if (!m.paused) { st.held = true; this.toggle(false); } }
+      else {
+        m.playbackRate = Math.min(4, Math.max(0.0625, x));
+        if (st.held) { st.held = false; this.toggle(true); }
+      }
+      return true;
+    },
+    seek(ms) { st.seekAt = Date.now(); const bar = btn('playback-progressbar'); const input = bar && bar.querySelector('input[type="range"]'); if (!input) return false; return setRange(input, ms); },
     volume(x) { const bar = btn('volume-bar'); const input = bar && bar.querySelector('input[type="range"]'); if (!input) return false; const max = parseFloat(input.max || '1'); return setRange(input, x * max); },
     state() {
       const b = btn('control-button-playpause');
+      guard();
       const playing = !!b && isPause(label(b));
-      const current = nowPlaying();
-      const moved = !!(st.expect && current && current !== st.expect);
+      const moved = !!st.moved;
       if (moved && playing) b.click();
       return { ready: !!b, playing: playing && !moved, pos: clock((btn('playback-position') || {}).textContent) || 0, dur: clock((btn('playback-duration') || {}).textContent), ended: moved };
     },
@@ -283,7 +509,13 @@ fn track_of(item: &Value) -> Option<Track> {
         artwork,
         locator: uri,
         added_ms: nsh_core::time::unix_ms() as u64,
+        entry: None,
     })
+}
+
+/// `s` as a JavaScript string literal.
+fn json_str(s: &str) -> String {
+    serde_json::to_string(s).unwrap_or_default()
 }
 
 /// Tracks the web player's own queries returned.
@@ -305,6 +537,7 @@ fn page_tracks(value: &Value) -> Vec<Track> {
                 artwork: v.get("cover").and_then(Value::as_str).map(str::to_owned),
                 locator: uri,
                 added_ms: nsh_core::time::unix_ms() as u64,
+                entry: v.get("uid").and_then(Value::as_str).map(str::to_owned),
             })
         })
         .collect()
@@ -326,6 +559,7 @@ async fn web_remote(command: RemoteCommand) -> Result<Option<RemoteState>, Strin
         RemoteCommand::Resume => "window.__anyamp.toggle(true)".to_owned(),
         RemoteCommand::Seek(ms) => format!("window.__anyamp.seek({ms})"),
         RemoteCommand::Volume(v) => format!("window.__anyamp.volume({})", v.clamp(0.0, 1.0)),
+        RemoteCommand::Rate(x) => format!("window.__anyamp.rate({})", x.clamp(-8.0, 8.0)),
         RemoteCommand::Poll => {
             let state = eval(&WEB, "window.__anyamp.state()").await?;
             if state.get("ready").and_then(Value::as_bool) != Some(true) {
@@ -449,6 +683,56 @@ impl Plugin for Spotify {
             }
         })
     }
+    /// Playlists go through the web player's own queries (the desktops).
+    fn playlist_caps(&self) -> PlaylistCaps {
+        if super::webapp::available() {
+            PlaylistCaps { browse: true, follow: true, edit: true, ..PlaylistCaps::default() }
+        } else {
+            PlaylistCaps::default()
+        }
+    }
+    fn my_playlists(&self) -> LocalFuture<Result<Vec<RemotePlaylist>, String>> {
+        Box::pin(async move { Ok(super::playlists_of("spotify", &super::webapp::eval(&WEB, "window.__anyamp.playlists()").await?)) })
+    }
+    fn suggested_playlists(&self) -> LocalFuture<Result<Vec<Shelf>, String>> {
+        Box::pin(async move { Ok(super::shelves_of("spotify", &super::webapp::eval(&WEB, "window.__anyamp.suggested()").await?)) })
+    }
+    fn open_playlist(&self, id: String) -> LocalFuture<Result<(RemotePlaylist, Vec<Track>), String>> {
+        Box::pin(async move {
+            let script = format!("window.__anyamp.playlist({})", json_str(&id));
+            let answer = super::webapp::eval(&WEB, &script).await?;
+            let meta = answer.get("meta").and_then(|m| super::playlist_of("spotify", m)).ok_or_else(|| t!("playlists.not_found"))?;
+            Ok((meta, page_tracks(answer.get("tracks").unwrap_or(&Value::Null))))
+        })
+    }
+    fn follow_playlist(&self, id: String, follow: bool) -> LocalFuture<Result<(), String>> {
+        Box::pin(async move {
+            super::webapp::eval(&WEB, &format!("window.__anyamp.follow({}, {follow})", json_str(&id))).await?;
+            Ok(())
+        })
+    }
+    fn add_to_playlist(&self, id: String, tracks: Vec<Track>) -> LocalFuture<Result<(), String>> {
+        Box::pin(async move {
+            let uris: Vec<String> = tracks.into_iter().filter(|t| t.source == "spotify").map(|t| t.locator).collect();
+            if uris.is_empty() {
+                return Ok(());
+            }
+            let script = format!("window.__anyamp.addTo({}, {})", json_str(&id), serde_json::to_string(&uris).unwrap_or_default());
+            super::webapp::eval(&WEB, &script).await?;
+            Ok(())
+        })
+    }
+    fn remove_from_playlist(&self, id: String, tracks: Vec<Track>) -> LocalFuture<Result<(), String>> {
+        Box::pin(async move {
+            let uids: Vec<String> = tracks.into_iter().filter_map(|t| t.entry).collect();
+            if uids.is_empty() {
+                return Ok(());
+            }
+            let script = format!("window.__anyamp.removeFrom({}, {})", json_str(&id), serde_json::to_string(&uids).unwrap_or_default());
+            super::webapp::eval(&WEB, &script).await?;
+            Ok(())
+        })
+    }
     fn remote(&self, command: RemoteCommand) -> LocalFuture<Result<Option<RemoteState>, String>> {
         Box::pin(async move {
             if super::webapp::available() {
@@ -468,6 +752,8 @@ impl Plugin for Spotify {
                 RemoteCommand::Seek(ms) => {
                     request("PUT", &format!("/me/player/seek?position_ms={ms}"), None).await?;
                 }
+                // Spotify Connect has no speed.
+                RemoteCommand::Rate(_) => {}
                 RemoteCommand::Volume(v) => {
                     let percent = (v.clamp(0.0, 1.0) * 100.0).round() as u32;
                     // Some devices refuse volume; that is not an error to show.

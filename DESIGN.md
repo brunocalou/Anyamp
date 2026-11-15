@@ -14,7 +14,7 @@ hierarchy on a lavender-tinted white.
 - **Radii.** `radius-sm` 8 (controls, rows), `radius` 12 (toasts), `radius-lg` 18 (cards), `radius-xl` 24 (hero, panels).
 - **Type.** System font. Page titles 28/700 (−0.5 tracking), section titles 19/700, body 13–14, meta 12 muted.
 - **The `ui` layer** (`src/ui/`): `button` (Brand, Primary, Secondary, Ghost, Outline, Danger × Sm/Md/Lg; icon and
-  toggle variants), `controls` (text field, field, segmented control with one sliding selection, switch row, card,
+  `toggle_button`: outlined off, primary-filled with a filled icon on), `controls` (text field, field, segmented control with one sliding selection, switch row, card,
   badge, artwork, empty state, spinner, page header, separator), `slider`, `toast`, `icons`, `motion`, `tokens`.
   Pages compose these and never style controls themselves.
 - **Winamp skins** dress the Winamp player only (main window and playlist editor). Every other surface keeps the
@@ -46,6 +46,7 @@ marquee, visualizer, spinner) do not start, and press scales are off.
 | Shell | Player mode switch | One sliding selection, `BASE`; Winamp window grows in from 0.92, `SLOW` |
 | Buttons | Hover / press / focus | Wash or opacity `FAST`; press 0.96 on settle; focus ring |
 | Toggles (shuffle, repeat) | On / off | Glyph color fades; the dot under it scales in, `BASE` |
+| Toggle buttons (Liked songs) | On / off | Outline ↔ primary fill and border fade, `FAST`; outline icon swaps to its filled glyph |
 | Play button | Play ↔ pause | Glyph swap: shrinks to 0.6 and springs back (response 260 ms, damping 0.6) |
 | Player bar | Appears | Rises 16 pt, `SLOW` |
 | Sliders (seek, volume) | Drag | Thumb follows the pointer natively (pan values), 1:1; track thickens on hover |
@@ -56,6 +57,10 @@ marquee, visualizer, spinner) do not start, and press scales are off.
 | Now Playing | Opens | Sheet and queue fade in `SLOW`; the cover flies from the player bar's (hero: spring, response 420 ms, damping 0.86) as the bar slides 110 pt out of view; titles rise 10 pt (+160 ms). In flight the cover rides above the titles and controls; the bar's cover hides the frame the flight starts: one cover on screen |
 | Now Playing | Closes | Sheet fades `BASE`; the cover flies back to the bar's as the bar returns; the bar's cover reappears the frame it lands, the flying one hiding in the same frame. Reduced motion: no flight; the cover fades in and out in place |
 | Now Playing | Playing | Cover breathes 1.0 ↔ 1.025 over 3.6 s; stops when paused |
+| Now Playing | Queue ↔ Lyrics tab | One sliding selection, `BASE`; the panel's content swaps without motion |
+| Now Playing | Lyrics follow the song | The sung line's color and opacity fade `BASE` (past lines 0.45, coming 0.7); the list scrolls to center it (animated; instant with reduced motion) |
+| Playlists | Page, source tabs | Header rises 8 pt `SLOW`; one sliding selection for the source; tiles rise in a wave (as Home's) |
+| Source playlist | Opens | Header rises 8 pt `SLOW`; a spinner holds the list's place until the tracks arrive; entries removed leave at once (put back if the source refuses) |
 | Video window (YouTube) | Appears | Grows from 0.9, `SLOW`; close button fades in on hover |
 | Toasts | Arrive / leave | Grow from 0.94 and fade, `SLOW`; dismiss on timer |
 | Empty states | Appear | Rise 12 pt, `SLOW` |

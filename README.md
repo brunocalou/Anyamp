@@ -23,6 +23,8 @@ nsh package --target web     # static site in .nsh/out
 | OAuth | `src/plugins/oauth.rs`: PKCE; loopback redirect `http://127.0.0.1:43821/callback` on desktop, the app's page on the web |
 | Player | `src/player/`: queue, shuffle/repeat, one session per track on the plugin's engine (audio player, embedded web player, remote device) |
 | Library & playlists | `src/library.rs`, persisted in NSH storage |
+| Source playlists | `src/remote.rs` (read, cached, imported, edited), `pages/playlists.rs`, `pages/remote_playlist.rs`; each plugin says what it can do (`PlaylistCaps`) |
+| Lyrics | `src/lyrics.rs`: LRCLIB, timed lines in Now Playing's Lyrics tab |
 | Winamp skins | `src/skins/`: `.wsz` parsing, sprites, install/activate/delete; files copied to `<app data>/Skins/` (web: IndexedDB) |
 | Modern skins | `src/wal/`: `.wal` XML, MAKI bytecode interpreter, object engine; drawn by `src/pages/modern.rs` |
 | UI layer | `src/ui/`: tokens, motion, icons, buttons, controls, slider, toasts |
@@ -30,6 +32,21 @@ nsh package --target web     # static site in .nsh/out
 | i18n | `locales/en.json`, `locales/pt-BR.json` |
 | Theme | `theme.json` (light and dark tokens) |
 | Design | `DESIGN.md` (standards, motion inventory) |
+
+## Playlists
+
+**Playlists** shows every playlist: Anyamp's own, and for each source that has them (Spotify and YouTube on the
+desktops) the user's playlists there and the rows the source suggests (Spotify's home page; YouTube's mixes). A
+source's playlist plays, shuffles, imports into Anyamp (a playlist that can then take tracks from any source;
+importing again adds what it lacks), and is saved or removed at the source. Where the source allows it, the user
+adds and removes its tracks (any track's ⋯ menu lists the user's editable playlists at that track's source), and
+makes, renames and deletes playlists (YouTube). A new source joins by implementing `Plugin`'s playlist methods.
+
+## Lyrics
+
+Now Playing's **Lyrics** tab shows the current track's words from [LRCLIB](https://lrclib.net), an open lyrics
+database, for any source: timed lines follow the song (a line pressed plays from there), else the plain text. A
+video's title is cleaned up first ("Artist - Song [Official Video]").
 
 ## Media keys
 

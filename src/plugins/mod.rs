@@ -24,7 +24,11 @@ use std::{cell::Cell, collections::HashMap, future::Future, pin::Pin};
 use nsh_core::prelude::*;
 
 
-use crate::{model::Track, persist, secrets, ui::icons::Icon};
+use crate::{
+    model::{RemotePlaylist, Shelf, Track},
+    persist, secrets,
+    ui::icons::Icon,
+};
 
 /// A future of the engine thread (plugins call `fetch`, which is not `Send`).
 pub type LocalFuture<T> = Pin<Box<dyn Future<Output = T>>>;
@@ -71,6 +75,8 @@ pub enum RemoteCommand {
     Resume,
     Seek(u64),
     Volume(f32),
+    /// The DJ deck's speed (1 as recorded; near 0, held still).
+    Rate(f32),
     /// Asks where it is.
     Poll,
 }
@@ -84,6 +90,79 @@ pub struct RemoteState {
     /// The device finished the track (it plays something else, or stopped
     /// at the end).
     pub ended: bool,
+}
+
+/// What a source lets the user do with its playlists.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PlaylistCaps {
+    /// It lists the user's playlists and opens them.
+    pub browse: bool,
+    /// It makes new playlists.
+    pub create: bool,
+    /// It renames and deletes the user's own.
+    pub manage: bool,
+    /// It saves (follows) and unsaves others' playlists.
+    pub follow: bool,
+    /// It adds and removes tracks in editable ones.
+    pub edit: bool,
+}
+
+/// A playlist a page script describes: `{ id, name, description, owner,
+/// cover, count, editable, owned, saved }` (every source's scripts answer in
+/// this shape).
+pub(crate) fn playlist_of(source: &str, v: &serde_json::Value) -> Option<RemotePlaylist> {
+    let text = |k: &str| v.get(k).and_then(serde_json::Value::as_str).unwrap_or_default().trim().to_owned();
+    let flag = |k: &str| v.get(k).and_then(serde_json::Value::as_bool).unwrap_or(false);
+    let id = text("id");
+    if id.is_empty() {
+        return None;
+    }
+    Some(RemotePlaylist {
+        source: source.to_owned(),
+        id,
+        name: text("name"),
+        description: text("description"),
+        owner: text("owner"),
+        artwork: Some(text("cover")).filter(|c| !c.is_empty()),
+        count: v.get("count").and_then(serde_json::Value::as_u64).map(|n| n as usize),
+        editable: flag("editable"),
+        owned: flag("owned"),
+        saved: flag("saved"),
+        fixed: flag("fixed"),
+    })
+}
+
+/// The user's playlists from a page script (all saved).
+pub(crate) fn playlists_of(source: &str, v: &serde_json::Value) -> Vec<RemotePlaylist> {
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|p| playlist_of(source, p))
+        .map(|p| RemotePlaylist { saved: true, ..p })
+        .collect()
+}
+
+/// Rows of suggested playlists from a page script: `[{ title, playlists }]`.
+pub(crate) fn shelves_of(source: &str, v: &serde_json::Value) -> Vec<Shelf> {
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .map(|s| Shelf {
+            title: s.get("title").and_then(serde_json::Value::as_str).unwrap_or_default().to_owned(),
+            playlists: s
+                .get("playlists")
+                .and_then(serde_json::Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|p| playlist_of(source, p))
+                .collect(),
+        })
+        .filter(|s| !s.playlists.is_empty())
+        .collect()
+}
+
+fn unsupported<T: 'static>() -> LocalFuture<Result<T, String>> {
+    Box::pin(async { Err(t!("playlists.unsupported")) })
 }
 
 /// A source of music.
@@ -118,6 +197,44 @@ pub trait Plugin: Sync {
     /// The user's own tracks at the provider (liked songs), if it has any.
     fn library(&self) -> Option<LocalFuture<Result<Vec<Track>, String>>> {
         None
+    }
+    /// What it can do with playlists (nothing, by default). The methods
+    /// below answer only for what it says it can do.
+    fn playlist_caps(&self) -> PlaylistCaps {
+        PlaylistCaps::default()
+    }
+    /// The playlists in the user's library at the source.
+    fn my_playlists(&self) -> LocalFuture<Result<Vec<RemotePlaylist>, String>> {
+        unsupported()
+    }
+    /// The playlists the source suggests, in rows.
+    fn suggested_playlists(&self) -> LocalFuture<Result<Vec<Shelf>, String>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+    /// A playlist (what the source says of it now) and its tracks.
+    fn open_playlist(&self, _id: String) -> LocalFuture<Result<(RemotePlaylist, Vec<Track>), String>> {
+        unsupported()
+    }
+    fn create_playlist(&self, _name: String) -> LocalFuture<Result<RemotePlaylist, String>> {
+        unsupported()
+    }
+    fn rename_playlist(&self, _id: String, _name: String) -> LocalFuture<Result<(), String>> {
+        unsupported()
+    }
+    fn delete_playlist(&self, _id: String) -> LocalFuture<Result<(), String>> {
+        unsupported()
+    }
+    /// Saves (`true`) or unsaves a playlist in the user's library.
+    fn follow_playlist(&self, _id: String, _follow: bool) -> LocalFuture<Result<(), String>> {
+        unsupported()
+    }
+    /// Adds tracks of this source at the end of an editable playlist.
+    fn add_to_playlist(&self, _id: String, _tracks: Vec<Track>) -> LocalFuture<Result<(), String>> {
+        unsupported()
+    }
+    /// Removes entries (tracks read from the playlist) from it.
+    fn remove_from_playlist(&self, _id: String, _tracks: Vec<Track>) -> LocalFuture<Result<(), String>> {
+        unsupported()
     }
     fn sign_in(&self) -> LocalFuture<Result<(), String>> {
         Box::pin(async { Err("not supported".to_owned()) })
@@ -316,6 +433,12 @@ fn probe() {
                 timer(std::time::Duration::from_secs(2)).await;
                 use crate::shell::{Route, go};
                 go(match page.as_str() {
+                    "playlists" => Route::Playlists,
+                    p if p.starts_with("remote=") => {
+                        // `route:remote=spotify|<id>`: a source's playlist.
+                        let (source, id) = p["remote=".len()..].split_once('|').unwrap_or_default();
+                        Route::RemotePlaylist(source.to_owned(), id.to_owned())
+                    }
                     "skins" => Route::Skins,
                     "sources" => Route::Sources,
                     "queue" => Route::Queue,
@@ -346,6 +469,88 @@ fn probe() {
             crate::ui::root::spawn_task(async move {
                 timer(std::time::Duration::from_secs(8)).await;
                 log::info!("probe cookies: {}", webapp::cookies::adopt(title).await);
+            });
+            continue;
+        }
+        if id == "lyrics" {
+            // `lyrics:youtube|Artist|Title`: looks the lyrics up and logs them.
+            let mut parts = query.splitn(3, '|');
+            let (source, artist, title) = (parts.next().unwrap_or("local"), parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+            let track = Track { id: format!("probe:{title}"), source: source.into(), artist: artist.into(), title: title.into(), ..Track::default() };
+            crate::ui::root::spawn_task(async move {
+                timer(std::time::Duration::from_secs(2)).await;
+                untracked(|| crate::lyrics::of(&track));
+                for _ in 0..20 {
+                    timer(std::time::Duration::from_secs(1)).await;
+                    match untracked(|| crate::lyrics::of(&track)) {
+                        crate::remote::Load::Ready(l) => {
+                            log::info!(
+                                "probe lyrics {:?}: {:?}",
+                                crate::lyrics::names(&track),
+                                l.map(|l| (l.timed.len(), l.plain.len(), l.timed.into_iter().take(2).collect::<Vec<_>>()))
+                            );
+                            return;
+                        }
+                        crate::remote::Load::Failed(e) => return log::warn!("probe lyrics: {e}"),
+                        _ => {}
+                    }
+                }
+            });
+            continue;
+        }
+        if id == "playlists" {
+            // `playlists:spotify`: reads that source's playlists, suggestions
+            // and one playlist's tracks, and logs what came back.
+            let Some(plugin) = by_id(query) else { continue };
+            crate::ui::root::spawn_task(async move {
+                timer(std::time::Duration::from_secs(6)).await;
+                let mine = plugin.my_playlists().await;
+                match &mine {
+                    Ok(l) => log::info!("probe playlists {}: {} mine: {:?}", plugin.id(), l.len(), l.iter().take(6).map(|p| (&p.name, &p.id, p.count, p.editable, p.owned)).collect::<Vec<_>>()),
+                    Err(e) => log::warn!("probe playlists {}: mine failed: {e}", plugin.id()),
+                }
+                match plugin.suggested_playlists().await {
+                    Ok(s) => log::info!("probe playlists {}: shelves: {:?}", plugin.id(), s.iter().map(|s| (&s.title, s.playlists.len())).collect::<Vec<_>>()),
+                    Err(e) => log::warn!("probe playlists {}: suggested failed: {e}", plugin.id()),
+                }
+                let pick = mine.ok().and_then(|l| l.into_iter().find(|p| p.count.unwrap_or(1) > 0 && p.editable).or(None));
+                if let Some(p) = pick {
+                    match plugin.open_playlist(p.id.clone()).await {
+                        Ok((meta, tracks)) => log::info!(
+                            "probe playlists {}: opened {:?} ({} tracks, editable {}, owned {}, saved {}): {:?}",
+                            plugin.id(), meta.name, tracks.len(), meta.editable, meta.owned, meta.saved,
+                            tracks.iter().take(3).map(|t| (t.display(), t.entry.clone())).collect::<Vec<_>>()
+                        ),
+                        Err(e) => log::warn!("probe playlists {}: open failed: {e}", plugin.id()),
+                    }
+                }
+            });
+            continue;
+        }
+        if let Some(id) = id.strip_suffix("-js") {
+            // `spotify-js:<file>`: runs the file's script in that app's hidden
+            // page whenever the file changes, and logs the answer (a live
+            // console for the page scripts).
+            let Some(app) = webapp::apps().into_iter().find(|a| a.id == id) else { continue };
+            let path = std::path::PathBuf::from(query);
+            crate::ui::root::spawn_task(async move {
+                webapp::want(app);
+                let mut last = None;
+                loop {
+                    timer(std::time::Duration::from_secs(1)).await;
+                    let stamp = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+                    if stamp.is_none() || stamp == last {
+                        continue;
+                    }
+                    last = stamp;
+                    let Ok(script) = std::fs::read_to_string(&path) else { continue };
+                    let answer = webapp::eval(app, &script).await;
+                    let text = match &answer {
+                        Ok(v) => v.to_string(),
+                        Err(e) => format!("error: {e}"),
+                    };
+                    log::info!("probe js {}: {}", app.id, text.chars().take(6000).collect::<String>());
+                }
             });
             continue;
         }

@@ -11,7 +11,7 @@ use crate::{
     plugins,
     shell::{self, Route},
     ui::{
-        button::{Size, Variant, button},
+        button::{Size, Variant, button, toggle_button},
         controls::{Segment, empty_state, page_header, segmented, spinner, text_field},
         icons::Icon,
     },
@@ -150,14 +150,9 @@ pub fn page() -> impl IntoElement {
                     source.set(v);
                 }))
                 .child(when(has_library, move || {
-                    crate::ui::button::button(
-                        t!("search.liked"),
-                        Some(Icon::Heart),
-                        if liked.get_untracked() { Variant::Primary } else { Variant::Outline },
-                        Size::Md,
-                        move || liked.update(|l| *l = !*l),
-                    )
-                    .selected(liked)
+                    toggle_button(t!("search.liked"), Icon::Heart, Icon::HeartFilled, move || liked.get(), Size::Md, move || {
+                        liked.update(|l| *l = !*l)
+                    })
                 })),
         )
         .child(text_field(query, t!("search.placeholder"), false, Some(Icon::Search)).max_w(px(560.0)));

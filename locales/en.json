@@ -17,7 +17,8 @@
     "skins": "Skins",
     "settings": "Settings",
     "video": "Video",
-    "queue": "Queue"
+    "queue": "Queue",
+    "dj": "DJ"
   },
   "home": {
     "morning": "Good morning",
@@ -58,7 +59,13 @@
     "title": "NOW PLAYING",
     "queue": "Up next",
     "queue_empty": "The queue is empty.",
-    "remove": "Remove from queue"
+    "remove": "Remove from queue",
+    "lyrics": "Lyrics",
+    "lyrics_nothing": "Nothing is playing.",
+    "lyrics_failed": "Couldn't load the lyrics.",
+    "lyrics_none": "No lyrics found for this song.",
+    "instrumental": "An instrumental: no words to sing along to.",
+    "lyrics_credit": "Lyrics from LRCLIB"
   },
   "player": {
     "cannot_play": "This track cannot be played.",
@@ -93,7 +100,39 @@
     "new": "New playlist",
     "rename": "Rename",
     "untitled": "New playlist",
-    "count_one": "1 track"
+    "count_one": "1 track",
+    "unsupported": "This source can't do that with its playlists.",
+    "not_found": "This playlist couldn't be found.",
+    "more_for_you": "More for you",
+    "imported": "Imported “%{name}” to Anyamp",
+    "empty_remote": "This playlist is empty",
+    "empty_remote_body": "Add tracks from Search with a track's ⋯ menu.",
+    "saved_toast": "Saved to your %{name} library",
+    "unsaved_toast": "Removed from your %{name} library",
+    "added_to": "Added to %{name}",
+    "deleted": "Playlist deleted",
+    "by": "by %{name}",
+    "retry": "Try again",
+    "yours": "Your playlists",
+    "yours_at": "Your %{name} playlists",
+    "none_title": "No playlists yet",
+    "none_body_anyamp": "Make one here, or import one from Spotify or YouTube. An Anyamp playlist holds tracks from any source.",
+    "from": "From %{name}",
+    "connect_title": "Connect %{name}",
+    "connect_body": "Sign in to %{name} in Sources to see your playlists and what it suggests.",
+    "none_at": "No playlists in your %{name} library yet.",
+    "sign_in_for_yours": "Sign in to %{name} in Sources to see your own playlists.",
+    "suggested": "Suggested for you",
+    "subtitle": "Every playlist, from Anyamp and your sources.",
+    "refresh": "Refresh",
+    "delete_remote_body": "It's deleted at %{name} too. This can't be undone.",
+    "kind_at": "%{name} playlist",
+    "open_imported": "Open in Anyamp",
+    "update_import": "Update the Anyamp copy",
+    "import": "Import to Anyamp",
+    "save": "Save",
+    "saved_label": "Saved",
+    "open_failed": "Couldn't open this playlist"
   },
   "plugins": {
     "browser_failed": "Could not open the browser to sign in.",
@@ -270,7 +309,13 @@
     "nebula": "Nebula",
     "idle": "Play something to see it here.",
     "subtitle": "Videos and visual effects that move with the music.",
-    "open": "Open in the Video view"
+    "open": "Open in the Video view",
+    "waterfall": "Waterfall",
+    "live": "Live audio",
+    "listening": "Listening…",
+    "stand_in": "Approximate: Anyamp can't hear this source",
+    "paused": "Paused",
+    "allow": "Allow…"
   },
   "select": {
     "select": "Select",
@@ -304,5 +349,16 @@
     "clear": "Clear",
     "empty_title": "Nothing queued",
     "empty_body": "Play something, or add tracks with “Add to queue”."
+  },
+  "dj": {
+    "empty": "Pick a song to put a record on",
+    "start_stop": "START/STOP",
+    "filter": "FILTER",
+    "echo": "ECHO",
+    "open": "Open",
+    "off": "Off",
+    "backspin": "BACKSPIN",
+    "pitch": "PITCH",
+    "limited": "Filter and echo work on songs Anyamp plays itself (your files). Here the deck changes speed, and pulling the record back moves the song back (silently: the page cannot play backwards)."
   }
 }

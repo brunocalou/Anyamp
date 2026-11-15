@@ -47,6 +47,13 @@ pub fn set_params(p: dsp::Params) {
     );
 }
 
+pub fn set_deck(deck: dsp::Deck) {
+    let _ = web::call_sync(
+        "audioDeck",
+        &[JsValue::from_f64(deck.rate as f64), JsValue::from_f64(deck.filter as f64), JsValue::from_f64(deck.echo as f64)],
+    );
+}
+
 pub fn state() -> Option<State> {
     let value = web::call_sync("audioState", &[]).ok()?;
     let a = Array::from(&value);

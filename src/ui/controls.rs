@@ -1,7 +1,7 @@
 //! The app's other controls and surfaces: fields, a segmented control, a
 //! switch, cards, badges, artwork, empty states and a spinner.
 
-use nsh_base::{input, switch};
+use nsh_base::{button as base_button, input, switch};
 use nsh_core::prelude::*;
 
 use super::{
@@ -232,6 +232,59 @@ pub fn artwork(url: impl Fn() -> Option<String> + 'static, size: f32, radius: f3
                 .object_fit(ResizeMode::Cover)
                 .fade_duration(motion::BASE)
         }))
+}
+
+/// A cover with a title and a line under it, pressed as one button (a
+/// track, an album, a playlist). `overlay` is the round action that rises
+/// over the cover on hover (play); `index` staggers its entrance in a row.
+pub fn cover_tile(
+    title: String,
+    subtitle: String,
+    cover: Option<String>,
+    index: usize,
+    overlay: Option<Icon>,
+    on_press: impl Fn() + 'static,
+) -> nsh_base::ButtonElement {
+    base_button()
+        .w(px(168.0))
+        .p_2()
+        .gap_2()
+        .rounded(move || tokens::radius_lg())
+        .cursor_pointer()
+        .group()
+        .transition_all()
+        .duration(motion::FAST)
+        .hover(|s| s.bg(move || tokens::hover()))
+        .active(|s| s.scale(0.97))
+        .focus_visible(|s| s.outline(px(2.0)).outline_offset(px(2.0)).outline_color(move || tokens::ring()))
+        .accessibility_label(title.clone())
+        .on_press(move || on_press())
+        .bind_motion(&motion::entering(motion::rise(10.0, motion::SLOW, motion::wave_delay(index))))
+        .child(
+            view().child(artwork(move || cover.clone(), 152.0, 14.0).shadow_md()).child(overlay.map(|which| {
+                view()
+                    .absolute()
+                    .right(px(8.0))
+                    .bottom(px(8.0))
+                    .size(px(40.0))
+                    .rounded_full()
+                    .items_center()
+                    .justify_center()
+                    .bg_linear_to_br()
+                    .gradient_from(move || tokens::brand_from())
+                    .gradient_to(move || tokens::brand_to())
+                    .text_color(move || tokens::brand_foreground())
+                    .shadow_lg()
+                    .opacity(0.0)
+                    .translate_y(px(6.0))
+                    .transition_all()
+                    .duration(motion::BASE)
+                    .group_hover(|s| s.opacity(1.0).translate_y(px(0.0)))
+                    .child(icon(which, 18.0))
+            })),
+        )
+        .child(text(title).text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).number_of_lines(1).px_1())
+        .child(text(subtitle).text_size(px(12.0)).number_of_lines(1).px_1().text_color(move || tokens::muted_foreground()))
 }
 
 /// What a view shows with nothing in it: an icon, a title, a line and an

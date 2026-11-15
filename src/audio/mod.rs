@@ -69,6 +69,12 @@ pub fn state() -> Option<State> {
     engine::state()
 }
 
+/// Sets the DJ deck's speed (below 0: backwards), filter and echo. The
+/// desktops' engine does all of it; the web's, speed alone (forwards).
+pub fn set_deck(deck: dsp::Deck) {
+    engine::set_deck(deck)
+}
+
 /// `bars` levels 0..1 of what plays now, low to high.
 pub fn spectrum(bars: usize) -> Vec<f32> {
     engine::spectrum(bars)
@@ -77,4 +83,61 @@ pub fn spectrum(bars: usize) -> Vec<f32> {
 /// `points` samples -1..1 of what plays now.
 pub fn waveform(points: usize) -> Vec<f32> {
     engine::waveform(points)
+}
+
+#[cfg(target_os = "macos")]
+mod tap;
+
+/// Listens (`true`) to what the web views play, for the visualizers: the
+/// system's process tap on macOS; nothing elsewhere.
+pub fn listen(on: bool) {
+    #[cfg(target_os = "macos")]
+    tap::want(on);
+    #[cfg(not(target_os = "macos"))]
+    let _ = on;
+}
+
+/// How listening to the web views goes.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Listening {
+    /// It hears them.
+    Hearing,
+    /// It is starting, or hears silence.
+    Waiting,
+    /// It cannot (no permission, an older macOS, another platform).
+    Unavailable(String),
+}
+
+pub fn listening() -> Listening {
+    #[cfg(target_os = "macos")]
+    {
+        if tap::hearing() {
+            return Listening::Hearing;
+        }
+        match tap::running() {
+            Err(e) => Listening::Unavailable(e),
+            Ok(_) => Listening::Waiting,
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    Listening::Unavailable(String::new())
+}
+
+/// What the web views play as heard by the system, when it is heard:
+/// `bars` levels and `points` samples, as [`spectrum`] and [`waveform`].
+pub fn heard(bars: usize, points: usize) -> Option<(Vec<f32>, Vec<f32>)> {
+    #[cfg(target_os = "macos")]
+    {
+        if !tap::hearing() {
+            return None;
+        }
+        let s = tap::samples();
+        let wave = (0..points).map(|i| s[i * s.len() / points]).collect();
+        Some((dsp::bars(&dsp::magnitudes(&s), bars), wave))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (bars, points);
+        None
+    }
 }

@@ -60,8 +60,8 @@ fn foreground(variant: Variant) -> AdaptiveColor {
     }
 }
 
-/// The base of every button: shape, states and motion.
-fn shell(variant: Variant, size: Size, round: bool) -> nsh_base::ButtonElement {
+/// The base of every button: shape, focus, press and motion.
+fn frame(size: Size, round: bool) -> nsh_base::ButtonElement {
     let b = base_button()
         .h(px(size.height()))
         .flex_row()
@@ -69,14 +69,18 @@ fn shell(variant: Variant, size: Size, round: bool) -> nsh_base::ButtonElement {
         .justify_center()
         .gap(px(6.0))
         .rounded(move || if round { px(999.0) } else { tokens::radius_sm() })
-        .text_color(move || foreground(variant))
         .transition_all()
         .duration(motion::FAST)
         .ease_bezier(0.22, 1.0, 0.36, 1.0)
         .focus_visible(|s| s.outline(px(2.0)).outline_offset(px(2.0)).outline_color(move || tokens::ring()))
         .disabled_style(|s| s.opacity(0.45))
         .cursor_pointer();
-    let b = if reduce_motion() { b } else { b.active(|s| s.scale(0.96)) };
+    if reduce_motion() { b } else { b.active(|s| s.scale(0.96)) }
+}
+
+/// A variant's button: [`frame`] with its colors.
+fn shell(variant: Variant, size: Size, round: bool) -> nsh_base::ButtonElement {
+    let b = frame(size, round).text_color(move || foreground(variant));
     match variant {
         Variant::Brand => b
             .bg_linear_to_r()
@@ -114,6 +118,36 @@ pub fn button(
         .px(px(size.pad()))
         .on_press(move || on_press())
         .child(leading.map(|i| icon(i, size.icon())))
+        .child(
+            text(label)
+                .text_size(px(if size == Size::Lg { 15.0 } else { 13.0 }))
+                .font_weight(FontWeight::SEMIBOLD)
+                .number_of_lines(1),
+        )
+}
+
+/// A labelled button that stays on or off (a filter such as "Liked songs"):
+/// outlined with `off_icon` when off, filled with the primary color and
+/// `on_icon` when on, so its state reads at a glance, not only on hover.
+/// Screen readers announce it as selected.
+pub fn toggle_button(
+    label: impl IntoReactive<SharedString>,
+    off_icon: Icon,
+    on_icon: Icon,
+    on: impl Fn() -> bool + Copy + 'static,
+    size: Size,
+    on_press: impl Fn() + 'static,
+) -> nsh_base::ButtonElement {
+    frame(size, false)
+        .px(px(size.pad()))
+        .selected(on)
+        .border_1()
+        .border_color(move || if on() { tokens::primary() } else { tokens::border() })
+        .bg(move || if on() { tokens::primary() } else { tokens::primary().opacity(0.0) })
+        .text_color(move || if on() { tokens::primary_foreground() } else { tokens::foreground() })
+        .hover(move |s| s.bg(move || if on() { tokens::primary().opacity(0.88) } else { tokens::hover() }))
+        .on_press(move || on_press())
+        .child(super::icons::icon_bound(move || if on() { on_icon } else { off_icon }, size.icon()))
         .child(
             text(label)
                 .text_size(px(if size == Size::Lg { 15.0 } else { 13.0 }))

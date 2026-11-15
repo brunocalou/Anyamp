@@ -24,6 +24,10 @@ pub struct Track {
     /// When it was added to the library (ms since the epoch).
     #[serde(default)]
     pub added_ms: u64,
+    /// Its entry in a source's playlist (Spotify's item uid), to remove that
+    /// entry; only on tracks read from one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry: Option<String>,
 }
 
 impl Track {
@@ -59,6 +63,50 @@ pub struct Playlist {
     /// source, whether or not they are in the library.
     #[serde(default)]
     pub tracks: Vec<Track>,
+    /// The source's playlist it was imported from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<Origin>,
+}
+
+/// Where an imported playlist came from.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Origin {
+    pub source: String,
+    pub id: String,
+}
+
+/// A playlist at a source: the user's own, one they follow, or one the
+/// source suggests. Its tracks are read when it opens.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RemotePlaylist {
+    /// The plugin it is at.
+    pub source: String,
+    /// The source's own id (a URI, a list id).
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    /// Who made it, when the source says.
+    pub owner: String,
+    pub artwork: Option<String>,
+    /// How many tracks, when the source says.
+    pub count: Option<usize>,
+    /// The user can add and remove its tracks.
+    pub editable: bool,
+    /// The user made it: it can be renamed or deleted (where the source
+    /// allows).
+    pub owned: bool,
+    /// It is in the user's library at the source (saved, followed).
+    pub saved: bool,
+    /// The source keeps it itself (liked songs, watch later): it is not
+    /// renamed, deleted or unsaved.
+    pub fixed: bool,
+}
+
+/// A row of playlists a source suggests, under its title.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Shelf {
+    pub title: String,
+    pub playlists: Vec<RemotePlaylist>,
 }
 
 /// Video file extensions Anyamp plays.

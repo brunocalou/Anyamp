@@ -5,11 +5,14 @@
 mod audio;
 mod blobs;
 mod blocker;
+mod deck;
 mod library;
+mod lyrics;
 mod media_keys;
 mod model;
 mod order;
 mod pages;
+mod remote;
 mod persist;
 mod player;
 mod plugins;
@@ -41,6 +44,7 @@ pub fn App() -> impl IntoElement {
     settings::init();
     library::init();
     plugins::init();
+    remote::init();
     player::init();
     media_keys::init();
     skins::init();

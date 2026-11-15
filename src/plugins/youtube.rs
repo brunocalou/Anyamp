@@ -9,8 +9,11 @@
 use nsh_core::prelude::*;
 use serde_json::Value;
 
-use super::{AuthKind, ConfigField, Engine, LocalFuture, Plugin, RemoteCommand, RemoteState, http, webapp};
-use crate::{model::Track, ui::icons::Icon};
+use super::{AuthKind, ConfigField, Engine, LocalFuture, PlaylistCaps, Plugin, RemoteCommand, RemoteState, http, webapp};
+use crate::{
+    model::{RemotePlaylist, Shelf, Track},
+    ui::icons::Icon,
+};
 
 pub struct YouTube;
 
@@ -105,6 +108,53 @@ const BOOT: &str = r#"
     const thumbs = (v.thumbnail && v.thumbnail.thumbnails) || [];
     return { id: v.videoId, title: text(v.title), channel: text(v.ownerText || v.shortBylineText || v.longBylineText), length: text(v.lengthText), thumb: thumbs.length ? thumbs[thumbs.length - 1].url : null };
   };
+  // Lockups, YouTube's newer list items (videos and playlists alike).
+  const thumbOf = (sources) => { const s = (sources || []).slice().sort((a, b) => (a.width || 0) - (b.width || 0)); return s.length ? s[s.length - 1].url : null; };
+  const lockups = (j) => walk(j, 'lockupViewModel', []);
+  const lmeta = (l) => (l.metadata && l.metadata.lockupMetadataViewModel) || {};
+  const rows = (l) => ((((lmeta(l).metadata || {}).contentMetadataViewModel || {}).metadataRows) || []).map(r => (r.metadataParts || []).map(p => p.text && p.text.content).filter(Boolean));
+  const badge = (l) => walk(l.contentImage || {}, 'thumbnailBadgeViewModel', []).map(b => b.text).find(Boolean) || '';
+  const videoOf = (l) => {
+    const img = (l.contentImage || {}).thumbnailViewModel;
+    const b = badge(l);
+    return { id: l.contentId, title: (lmeta(l).title || {}).content || '', channel: (rows(l)[0] || [])[0] || '', length: /^\d+(:\d+)+$/.test(b) ? b : '', thumb: thumbOf(img && img.image && img.image.sources) };
+  };
+  const listOf = (l) => {
+    const c = (l.contentImage || {}).collectionThumbnailViewModel;
+    const img = c && c.primaryThumbnail && c.primaryThumbnail.thumbnailViewModel;
+    const n = parseInt(badge(l).replace(/[^\d]/g, ''), 10);
+    return { id: l.contentId, name: (lmeta(l).title || {}).content || '', description: '', owner: rows(l).flat().filter(t => !/^(View full|Updated)|^(Playlist|Mix|Private|Public|Unlisted|Podcast)$/i.test(t))[0] || '', cover: thumbOf(img && img.image && img.image.sources), count: isNaN(n) ? null : n, editable: false, owned: false };
+  };
+  // Every video in a page of results, old renderers and lockups alike.
+  const videos = (j) => {
+    const seen = new Set();
+    return [
+      ...walk(j, 'playlistVideoRenderer', []).map(item),
+      ...walk(j, 'playlistPanelVideoRenderer', []).map(item),
+      ...walk(j, 'videoRenderer', []).map(item),
+      ...lockups(j).filter(l => l.contentType === 'LOCKUP_CONTENT_TYPE_VIDEO').map(videoOf),
+    ].filter(v => v.id && !seen.has(v.id) && seen.add(v.id));
+  };
+  // A browse page and the pages after it.
+  const browseAll = async (browseId, pages) => {
+    const all = [];
+    let j = await call('browse', { browseId });
+    if (j.error) throw new Error(j.error.message);
+    all.push(j);
+    for (let p = 1; p < (pages || 30); p++) {
+      const m = JSON.stringify(j).match(/"continuationCommand":\{"token":"([^"]+)"/);
+      if (!m) break;
+      j = await call('browse', { continuation: m[1] });
+      if (j.error) break;
+      all.push(j);
+    }
+    return all;
+  };
+  const check = (j, what) => {
+    if (j && j.error) throw new Error(j.error.message || what);
+    if (j && j.status && j.status !== 'STATUS_SUCCEEDED') throw new Error(what);
+    return j;
+  };
   const ready = async () => { for (let i = 0; i < 60 && !cfg('INNERTUBE_CONTEXT'); i++) await sleep(250); return !!cfg('INNERTUBE_CONTEXT'); };
   let ended = false, hooked = null;
   const video = () => document.querySelector('#movie_player video') || document.querySelector('video');
@@ -115,7 +165,89 @@ const BOOT: &str = r#"
   };
   window.__anyamp = {
     async search(q) { if (!await ready()) return []; const j = await call('search', { query: q, params: 'EgIQAQ==' }); return walk(j, 'videoRenderer', []).map(item).filter(v => v.id); },
-    async liked() { if (!await ready()) return []; const j = await call('browse', { browseId: 'VLLL' }); return walk(j, 'playlistVideoRenderer', []).map(item).filter(v => v.id); },
+    async liked() { if (!await ready()) return []; return videos(await browseAll('VLLL')); },
+    // The playlists in the user's library, marked editable when YouTube's
+    // "Save to playlist" offers them (the user's own, and Watch later).
+    async playlists() {
+      if (!await ready() || cfg('LOGGED_IN') !== true) return [];
+      const out = [], seen = new Set();
+      for (const id of ['FEplaylist_aggregation', 'FElibrary']) {
+        for (const j of await browseAll(id, 5)) {
+          for (const l of lockups(j)) {
+            if (l.contentType === 'LOCKUP_CONTENT_TYPE_PLAYLIST' && l.contentId && !seen.has(l.contentId)) { seen.add(l.contentId); out.push(listOf(l)); }
+          }
+        }
+      }
+      const editable = await this.editable();
+      for (const [id, name] of editable) if (!seen.has(id)) out.push({ id, name, description: '', owner: '', cover: null, count: null });
+      for (const p of out) {
+        p.fixed = p.id === 'WL' || p.id === 'LL';
+        p.editable = editable.has(p.id);
+        p.owned = p.editable && !p.fixed;
+        // The user's own: what the list shows under them is its privacy
+        // (in the account's language), not who made it.
+        if (p.editable || p.fixed) p.owner = '';
+      }
+      return out;
+    },
+    // The playlists YouTube lets the user add to: id → name.
+    async editable() {
+      try {
+        const j = await call('playlist/get_add_to_playlist', { videoIds: ['dQw4w9WgXcQ'], excludeWatchLater: false });
+        return new Map(walk(j, 'playlistAddToOptionRenderer', []).map(o => [o.playlistId, text(o.title)]));
+      } catch (e) { return new Map(); }
+    },
+    // The home page's mixes.
+    async suggested() {
+      if (!await ready()) return [];
+      const lists = [], seen = new Set();
+      for (const j of await browseAll('FEwhat_to_watch', 3)) {
+        for (const l of lockups(j)) {
+          if (l.contentType === 'LOCKUP_CONTENT_TYPE_PLAYLIST' && l.contentId && !seen.has(l.contentId)) { seen.add(l.contentId); lists.push(listOf(l)); }
+        }
+      }
+      return lists.length ? [{ title: '', playlists: lists }] : [];
+    },
+    // A playlist and its videos. Mixes (`RD…`) have no page of their own:
+    // the watch page's queue holds them.
+    async playlist(id) {
+      await ready();
+      if (/^RD/.test(id)) {
+        const j = await call('next', { playlistId: id });
+        const pl = walk(j, 'playlist', []).find(p => p && p.playlistId === id) || {};
+        const tracks = walk(j, 'playlistPanelVideoRenderer', []).map(item).filter(v => v.id);
+        return { meta: { id, name: (typeof pl.title === 'string' ? pl.title : text(pl.title || pl.titleText)) || 'Mix', description: '', owner: 'YouTube', cover: tracks.length ? tracks[0].thumb : null, count: tracks.length, editable: false, owned: false }, tracks };
+      }
+      const pages = await browseAll('VL' + id);
+      const first = pages[0];
+      const h = walk(first, 'playlistHeaderRenderer', [])[0];
+      const mf = (first.microformat && first.microformat.microformatDataRenderer) || {};
+      const tracks = pages.flatMap(videos);
+      const editable = await this.editable();
+      const meta = {
+        id,
+        name: (h && text(h.title)) || mf.title || '',
+        description: (h && text(h.descriptionText)) || mf.description || '',
+        owner: (h && text(h.ownerText)) || '',
+        cover: thumbOf(((mf.thumbnail || {}).thumbnails)) || (tracks[0] && tracks[0].thumb) || null,
+        count: tracks.length,
+        editable: editable.has(id) || !!(h && h.isEditable),
+        owned: !!(h && h.editableDetails && h.editableDetails.canDelete) || (editable.has(id) && id !== 'WL' && id !== 'LL'),
+        fixed: id === 'WL' || id === 'LL',
+      };
+      return { meta, tracks };
+    },
+    async edit(id, actions) { check(await call('browse/edit_playlist', { playlistId: id, actions }), 'YouTube could not change the playlist'); return true; },
+    addTo(id, videoIds) { return this.edit(id, videoIds.map(v => ({ action: 'ACTION_ADD_VIDEO', addedVideoId: v }))); },
+    removeFrom(id, videoIds) { return this.edit(id, videoIds.map(v => ({ action: 'ACTION_REMOVE_VIDEO_BY_VIDEO_ID', removedVideoId: v }))); },
+    rename(id, name) { return this.edit(id, [{ action: 'ACTION_SET_PLAYLIST_NAME', playlistName: name }]); },
+    async create(name) {
+      const j = check(await call('playlist/create', { title: name, privacyStatus: 'PRIVATE', videoIds: [] }), 'YouTube could not make the playlist');
+      if (!j.playlistId) throw new Error('YouTube could not make the playlist');
+      return { id: j.playlistId, name, description: '', owner: '', cover: null, count: 0, editable: true, owned: true, saved: true };
+    },
+    async remove(id) { check(await call('playlist/delete', { playlistId: id }), 'YouTube could not delete the playlist'); return true; },
+    async follow(id, on) { check(await call(on ? 'like/like' : 'like/removelike', { target: { playlistId: id } }), 'YouTube could not save the playlist'); return true; },
     async signedIn() { await ready(); return cfg('LOGGED_IN') === true; },
     state() {
       const v = hook();
@@ -130,6 +262,19 @@ const BOOT: &str = r#"
     pause() { window.__anyampPaused = true; const v = hook(); if (v) v.pause(); return true; },
     seek(ms) { const v = hook(); if (v) v.currentTime = ms / 1000; return true; },
     volume(x) { const v = hook(); if (v) { v.muted = false; v.volume = Math.max(0, Math.min(1, x)); } return true; },
+    // The DJ deck: the video's speed, its pitch with it (a record's);
+    // held still, it pauses.
+    rate(x) {
+      const v = hook();
+      if (!v) return false;
+      v.preservesPitch = false;
+      if (x < 0.07) { if (!v.paused) { window.__anyampHeld = true; v.pause(); } }
+      else {
+        v.playbackRate = Math.min(4, Math.max(0.0625, x));
+        if (window.__anyampHeld) { window.__anyampHeld = false; v.play().catch(() => {}); }
+      }
+      return true;
+    },
     restart() { ended = false; window.__anyampPaused = false; const v = hook(); if (v) { v.currentTime = 0; v.play().catch(() => {}); } return true; },
   };
 })();
@@ -162,9 +307,15 @@ fn tracks_of(value: &Value) -> Vec<Track> {
                 artwork: v.get("thumb").and_then(Value::as_str).map(|u| u.split('?').next().unwrap_or(u).to_owned()),
                 locator: id,
                 added_ms: nsh_core::time::unix_ms() as u64,
+                entry: None,
             })
         })
         .collect()
+}
+
+/// `s` as a JavaScript string literal.
+fn js(s: &str) -> String {
+    serde_json::to_string(s).unwrap_or_default()
 }
 
 fn watch_url(id: &str) -> String {
@@ -328,6 +479,7 @@ impl Plugin for YouTube {
                         artwork,
                         locator: id,
                         added_ms: nsh_core::time::unix_ms() as u64,
+                        entry: None,
                     })
                 })
                 .collect();
@@ -358,6 +510,66 @@ impl Plugin for YouTube {
             }
             Ok(tracks_of(&webapp::eval(&WEB, "window.__anyamp.liked()").await?))
         }))
+    }
+    /// Playlists through YouTube's own API in its page (the desktops): the
+    /// mixes it suggests for anyone, the rest once signed in.
+    fn playlist_caps(&self) -> PlaylistCaps {
+        if !webapp::available() {
+            return PlaylistCaps::default();
+        }
+        let signed_in = super::status("youtube").signed_in;
+        PlaylistCaps { browse: true, create: signed_in, manage: signed_in, follow: signed_in, edit: signed_in }
+    }
+    fn my_playlists(&self) -> LocalFuture<Result<Vec<RemotePlaylist>, String>> {
+        Box::pin(async move {
+            if !untracked(|| super::status("youtube").signed_in) {
+                return Ok(Vec::new());
+            }
+            Ok(super::playlists_of("youtube", &webapp::eval(&WEB, "window.__anyamp.playlists()").await?))
+        })
+    }
+    fn suggested_playlists(&self) -> LocalFuture<Result<Vec<Shelf>, String>> {
+        Box::pin(async move { Ok(super::shelves_of("youtube", &webapp::eval(&WEB, "window.__anyamp.suggested()").await?)) })
+    }
+    fn open_playlist(&self, id: String) -> LocalFuture<Result<(RemotePlaylist, Vec<Track>), String>> {
+        Box::pin(async move {
+            let answer = webapp::eval(&WEB, &format!("window.__anyamp.playlist({})", js(&id))).await?;
+            let meta = answer.get("meta").and_then(|m| super::playlist_of("youtube", m)).ok_or_else(|| t!("playlists.not_found"))?;
+            Ok((meta, tracks_of(answer.get("tracks").unwrap_or(&Value::Null))))
+        })
+    }
+    fn create_playlist(&self, name: String) -> LocalFuture<Result<RemotePlaylist, String>> {
+        Box::pin(async move {
+            let answer = webapp::eval(&WEB, &format!("window.__anyamp.create({})", js(&name))).await?;
+            super::playlist_of("youtube", &answer).ok_or_else(|| t!("playlists.not_found"))
+        })
+    }
+    fn rename_playlist(&self, id: String, name: String) -> LocalFuture<Result<(), String>> {
+        Box::pin(async move { webapp::eval(&WEB, &format!("window.__anyamp.rename({}, {})", js(&id), js(&name))).await.map(drop) })
+    }
+    fn delete_playlist(&self, id: String) -> LocalFuture<Result<(), String>> {
+        Box::pin(async move { webapp::eval(&WEB, &format!("window.__anyamp.remove({})", js(&id))).await.map(drop) })
+    }
+    fn follow_playlist(&self, id: String, follow: bool) -> LocalFuture<Result<(), String>> {
+        Box::pin(async move { webapp::eval(&WEB, &format!("window.__anyamp.follow({}, {follow})", js(&id))).await.map(drop) })
+    }
+    fn add_to_playlist(&self, id: String, tracks: Vec<Track>) -> LocalFuture<Result<(), String>> {
+        Box::pin(async move {
+            let ids: Vec<String> = tracks.into_iter().filter(|t| t.source == "youtube").map(|t| t.locator).collect();
+            if ids.is_empty() {
+                return Ok(());
+            }
+            webapp::eval(&WEB, &format!("window.__anyamp.addTo({}, {})", js(&id), serde_json::to_string(&ids).unwrap_or_default())).await.map(drop)
+        })
+    }
+    fn remove_from_playlist(&self, id: String, tracks: Vec<Track>) -> LocalFuture<Result<(), String>> {
+        Box::pin(async move {
+            let ids: Vec<String> = tracks.into_iter().filter(|t| t.source == "youtube").map(|t| t.locator).collect();
+            if ids.is_empty() {
+                return Ok(());
+            }
+            webapp::eval(&WEB, &format!("window.__anyamp.removeFrom({}, {})", js(&id), serde_json::to_string(&ids).unwrap_or_default())).await.map(drop)
+        })
     }
     fn sign_in(&self) -> LocalFuture<Result<(), String>> {
         Box::pin(async move {
@@ -391,6 +603,7 @@ impl Plugin for YouTube {
                 RemoteCommand::Resume => "window.__anyamp.play()".to_owned(),
                 RemoteCommand::Seek(ms) => format!("window.__anyamp.seek({ms})"),
                 RemoteCommand::Volume(v) => format!("window.__anyamp.volume({})", v.clamp(0.0, 1.0).powf(1.6)),
+                RemoteCommand::Rate(x) => format!("window.__anyamp.rate({})", x.clamp(-8.0, 8.0)),
                 RemoteCommand::Poll => {
                     let state = webapp::eval(&WEB, "window.__anyamp.state()").await?;
                     if state.get("ready").and_then(Value::as_bool) != Some(true) {

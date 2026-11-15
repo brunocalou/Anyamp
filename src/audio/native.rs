@@ -49,6 +49,13 @@ struct Shared {
     params: Mutex<dsp::Params>,
     params_version: AtomicU64,
     scope: Mutex<(Vec<f32>, usize)>,
+    /// The DJ deck's speed, filter and echo.
+    deck: Mutex<dsp::Deck>,
+    deck_version: AtomicU64,
+    /// Seeks so far: the output forgets what it played before one.
+    seeks: AtomicU64,
+    /// How far behind the newest frame a scratch has gone (frames, f64 bits).
+    back: AtomicU64,
 }
 
 struct Engine {
@@ -66,6 +73,9 @@ impl Drop for Engine {
 
 static ENGINE: Mutex<Option<Engine>> = Mutex::new(None);
 static PARAMS: Mutex<Option<dsp::Params>> = Mutex::new(None);
+static DECK: Mutex<Option<dsp::Deck>> = Mutex::new(None);
+/// Seconds the output keeps of what it played, to scratch back into.
+const HISTORY_SECONDS: usize = 10;
 
 fn with<R>(f: impl FnOnce(&Shared) -> R) -> Option<R> {
     ENGINE.lock().ok()?.as_ref().map(|e| f(&e.shared))
@@ -95,6 +105,10 @@ pub fn open(src: &str) {
         params: Mutex::new(PARAMS.lock().ok().and_then(|p| p.clone()).unwrap_or_default()),
         params_version: AtomicU64::new(1),
         scope: Mutex::new((vec![0.0; SCOPE], 0)),
+        deck: Mutex::new(DECK.lock().ok().and_then(|d| *d).unwrap_or_default()),
+        deck_version: AtomicU64::new(1),
+        seeks: AtomicU64::new(0),
+        back: AtomicU64::new(0),
     });
     let decoder = {
         let shared = shared.clone();
@@ -139,7 +153,17 @@ pub fn pause() {
 pub fn seek(ms: u64) {
     with(|s| {
         *s.seek.lock().unwrap() = Some(ms);
+        s.seeks.fetch_add(1, Ordering::SeqCst);
         s.ended.store(false, Ordering::SeqCst);
+    });
+}
+
+/// Sets the DJ deck's speed, filter and echo, now and for what opens next.
+pub fn set_deck(deck: dsp::Deck) {
+    *DECK.lock().unwrap() = Some(deck);
+    with(|s| {
+        *s.deck.lock().unwrap() = deck;
+        s.deck_version.fetch_add(1, Ordering::SeqCst);
     });
 }
 
@@ -155,8 +179,10 @@ pub fn state() -> Option<State> {
     with(|s| {
         let rate = s.rate.load(Ordering::SeqCst);
         let duration = s.duration_ms.load(Ordering::SeqCst);
+        // A scratch plays from behind the newest frame.
+        let back = f64::from_bits(s.back.load(Ordering::SeqCst)) as u64;
         State {
-            position_ms: if rate > 0 { s.played.load(Ordering::SeqCst) * 1000 / rate as u64 } else { 0 },
+            position_ms: if rate > 0 { s.played.load(Ordering::SeqCst).saturating_sub(back) * 1000 / rate as u64 } else { 0 },
             duration_ms: (duration > 0).then_some(duration),
             playing: s.playing.load(Ordering::SeqCst),
             ended: s.ended.load(Ordering::SeqCst),
@@ -313,7 +339,7 @@ fn output(shared: &Arc<Shared>) -> Result<(), String> {
     let out_channels = config.channels() as usize;
     let format = config.sample_format();
     let config: cpal::StreamConfig = config.into();
-    let mut dsp = Dsp::new(out_rate as f32, file_rate as f32);
+    let mut dsp = Dsp::new(out_rate as f32, file_rate as f32, file_rate as usize * HISTORY_SECONDS);
     let callback_shared = shared.clone();
     let on_error = |e| log::error!("audio output: {e}");
     let stream = match format {
@@ -352,10 +378,24 @@ struct Dsp {
     pre: f32,
     left: f32,
     right: f32,
+    /// The deck: what it asks, the speed now (eased toward it), its filter
+    /// and echo.
+    deck: dsp::Deck,
+    deck_version: u64,
+    speed: f32,
+    deck_filter: Option<dsp::Biquad>,
+    echo: Vec<[f32; 2]>,
+    echo_at: usize,
+    /// What played, newest last (file frames), and how far behind its end
+    /// a scratch plays.
+    history: VecDeque<[f32; 2]>,
+    history_cap: usize,
+    back: f64,
+    seeks: u64,
 }
 
 impl Dsp {
-    fn new(out_rate: f32, file_rate: f32) -> Self {
+    fn new(out_rate: f32, file_rate: f32, history_cap: usize) -> Self {
         Self {
             out_rate,
             step: file_rate as f64 / out_rate as f64,
@@ -367,6 +407,38 @@ impl Dsp {
             pre: 1.0,
             left: 1.0,
             right: 1.0,
+            deck: dsp::Deck::default(),
+            deck_version: 0,
+            speed: 1.0,
+            deck_filter: None,
+            // A dotted-eighth-ish echo: 0.36 s.
+            echo: vec![[0.0; 2]; (out_rate * 0.36) as usize],
+            echo_at: 0,
+            history: VecDeque::with_capacity(history_cap),
+            history_cap,
+            back: 0.0,
+            seeks: 0,
+        }
+    }
+
+    fn retune_deck(&mut self, shared: &Shared) {
+        let version = shared.deck_version.load(Ordering::SeqCst);
+        if version != self.deck_version {
+            self.deck_version = version;
+            let deck = *shared.deck.lock().unwrap();
+            if deck.filter != self.deck.filter {
+                match (dsp::deck_filter(deck.filter, self.out_rate), &mut self.deck_filter) {
+                    (Some(new), Some(old)) => old.retune(&new),
+                    (new, old) => *old = new,
+                }
+            }
+            self.deck = deck;
+        }
+        let seeks = shared.seeks.load(Ordering::SeqCst);
+        if seeks != self.seeks {
+            self.seeks = seeks;
+            self.history.clear();
+            self.back = 0.0;
         }
     }
 
@@ -390,6 +462,7 @@ impl Dsp {
 
     fn fill<T: Copy>(&mut self, shared: &Shared, out: &mut [T], channels: usize, convert: impl Fn(f32) -> T) {
         self.retune(shared);
+        self.retune_deck(shared);
         let playing = shared.playing.load(Ordering::SeqCst);
         let mut queue = shared.queue.lock().unwrap();
         let mut scope = shared.scope.lock().unwrap();
@@ -397,26 +470,63 @@ impl Dsp {
         for frame in out.chunks_mut(channels) {
             let (mut l, mut r) = (0.0, 0.0);
             if playing {
-                while self.pos >= 1.0 {
-                    if queue.len() < 2 {
-                        break;
+                // The platter has weight: the speed eases to the deck's in a
+                // few milliseconds (no clicks as a hand moves it).
+                self.speed += (self.deck.rate - self.speed) * 0.004;
+                let step = self.step * self.speed as f64;
+                if step > 0.0 && self.back <= 0.0 {
+                    while self.pos >= 1.0 {
+                        if queue.len() < 2 {
+                            break;
+                        }
+                        self.prev = self.cur;
+                        self.cur = [queue.pop_front().unwrap_or(0.0), queue.pop_front().unwrap_or(0.0)];
+                        if self.history.len() >= self.history_cap {
+                            self.history.pop_front();
+                        }
+                        self.history.push_back(self.cur);
+                        self.pos -= 1.0;
+                        taken += 1;
                     }
-                    self.prev = self.cur;
-                    self.cur = [queue.pop_front().unwrap_or(0.0), queue.pop_front().unwrap_or(0.0)];
-                    self.pos -= 1.0;
-                    taken += 1;
+                    if self.pos < 1.0 {
+                        let t = self.pos as f32;
+                        l = self.prev[0] + (self.cur[0] - self.prev[0]) * t;
+                        r = self.prev[1] + (self.cur[1] - self.prev[1]) * t;
+                        self.pos += step;
+                    }
+                } else if self.history.len() >= 2 {
+                    // Behind the newest frame: backwards, or forwards again
+                    // until it catches up.
+                    let last = (self.history.len() - 2) as f64;
+                    self.back = (self.back - step).clamp(0.0, last);
+                    let at = self.history.len() as f64 - 1.0 - self.back;
+                    let i = at.floor() as usize;
+                    let t = (at - i as f64) as f32;
+                    let (a, b) = (self.history[i], self.history[(i + 1).min(self.history.len() - 1)]);
+                    l = a[0] + (b[0] - a[0]) * t;
+                    r = a[1] + (b[1] - a[1]) * t;
                 }
-                if self.pos < 1.0 {
-                    let t = self.pos as f32;
-                    l = self.prev[0] + (self.cur[0] - self.prev[0]) * t;
-                    r = self.prev[1] + (self.cur[1] - self.prev[1]) * t;
-                    self.pos += self.step;
-                }
-                l *= self.pre;
+                let g = dsp::speed_gain(self.speed);
+                l *= self.pre * g;
+                r *= self.pre * g;
                 r *= self.pre;
                 for f in self.filters.iter_mut() {
                     l = f.process(0, l);
                     r = f.process(1, r);
+                }
+                if let Some(f) = self.deck_filter.as_mut() {
+                    l = f.process(0, l);
+                    r = f.process(1, r);
+                }
+                // The echo: what went in a moment ago, fed back.
+                if !self.echo.is_empty() {
+                    let e = self.echo[self.echo_at];
+                    let mix = self.deck.echo * 0.7;
+                    let feedback = self.deck.echo * 0.55;
+                    self.echo[self.echo_at] = [l + e[0] * feedback, r + e[1] * feedback];
+                    self.echo_at = (self.echo_at + 1) % self.echo.len();
+                    l += e[0] * mix;
+                    r += e[1] * mix;
                 }
                 l = (l * self.left).clamp(-1.0, 1.0);
                 r = (r * self.right).clamp(-1.0, 1.0);
@@ -433,6 +543,7 @@ impl Dsp {
             }
         }
         shared.played.fetch_add(taken, Ordering::SeqCst);
+        shared.back.store(self.back.to_bits(), Ordering::SeqCst);
         if playing && queue.len() < 2 && shared.decoded_all.load(Ordering::SeqCst) && shared.seek.lock().unwrap().is_none() {
             shared.ended.store(true, Ordering::SeqCst);
             shared.playing.store(false, Ordering::SeqCst);

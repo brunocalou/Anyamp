@@ -87,10 +87,24 @@ const api = {
     const an = ctx.createAnalyser();
     an.fftSize = 1024;
     an.smoothingTimeConstant = 0.5;
+    // The DJ deck's filter and echo, open and dry until used.
+    const flt = ctx.createBiquadFilter();
+    flt.type = 'allpass';
+    const delay = ctx.createDelay(1);
+    delay.delayTime.value = 0.36;
+    const fb = ctx.createGain();
+    fb.gain.value = 0;
+    const wet = ctx.createGain();
+    wet.gain.value = 0;
     let node = source.connect(pre);
     for (const b of bands) node = node.connect(b);
-    node.connect(pan).connect(vol).connect(an).connect(ctx.destination);
-    const a = { el, ctx, pre, bands, pan, vol, an, freq: new Uint8Array(512), time: new Uint8Array(1024), ended: false, error: null };
+    node.connect(pan).connect(vol).connect(flt);
+    flt.connect(an);
+    flt.connect(delay);
+    delay.connect(fb).connect(delay);
+    delay.connect(wet).connect(an);
+    an.connect(ctx.destination);
+    const a = { el, ctx, pre, bands, pan, vol, an, flt, fb, wet, held: false, freq: new Uint8Array(512), time: new Uint8Array(1024), ended: false, error: null };
     el.addEventListener('ended', () => { a.ended = true; });
     el.addEventListener('error', () => { a.error = (el.error && el.error.message) || 'cannot play'; });
     api._audio = a;
@@ -114,6 +128,22 @@ const api = {
     a.pan.pan.value = balance;
     a.pre.gain.value = enabled ? Math.pow(10, preamp / 20) : 1;
     a.bands.forEach((b, i) => { b.gain.value = enabled ? gains[i] : 0; });
+  },
+  audioDeck(rate, filter, echo) {
+    const a = api.audio();
+    a.el.preservesPitch = false;
+    // A record held still is silent; the element cannot play backwards.
+    if (rate < 0.07) {
+      if (!a.el.paused) { a.held = true; a.el.pause(); }
+    } else {
+      a.el.playbackRate = Math.min(4, Math.max(0.0625, rate));
+      if (a.held) { a.held = false; a.el.play().catch(() => {}); }
+    }
+    if (Math.abs(filter) < 0.03) a.flt.type = 'allpass';
+    else if (filter < 0) { a.flt.type = 'lowpass'; a.flt.frequency.value = 18000 * Math.pow(2, filter * 9); }
+    else { a.flt.type = 'highpass'; a.flt.frequency.value = 25 * Math.pow(2, filter * 9); }
+    a.fb.gain.value = echo * 0.55;
+    a.wet.gain.value = echo * 0.7;
   },
   audioState() {
     const a = api.audio();

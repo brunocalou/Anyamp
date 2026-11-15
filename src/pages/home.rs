@@ -12,7 +12,7 @@ use crate::{
     shell::{self, Route},
     ui::{
         button::{Size, Variant, button},
-        controls::artwork,
+        controls::cover_tile,
         icons::{Icon, icon},
         motion, tokens,
     },
@@ -90,13 +90,14 @@ fn hero() -> impl IntoElement {
 }
 
 /// A section's action on the right of its title: a label, an icon, what it does.
-type Action = (String, Option<Icon>, Box<dyn Fn()>);
+pub(crate) type Action = (String, Option<Icon>, Box<dyn Fn()>);
 
 fn go_to(label: String, route: Route) -> Option<Action> {
     Some((label, None, Box::new(move || shell::go(route.clone()))))
 }
 
-fn section(title: String, action: Option<Action>, body: impl IntoElement) -> View {
+/// A titled section of a page, with an optional action on the right.
+pub(crate) fn section(title: String, action: Option<Action>, body: impl IntoElement) -> View {
     view()
         .gap_3()
         .child(
@@ -108,51 +109,6 @@ fn section(title: String, action: Option<Action>, body: impl IntoElement) -> Vie
                 .child(action.map(|(label, icon, on_press)| button(label, icon, Variant::Ghost, Size::Sm, on_press))),
         )
         .child(body)
-}
-
-/// A cover tile that plays its tracks.
-fn tile(title: String, subtitle: String, cover: Option<String>, index: usize, on_press: impl Fn() + 'static) -> impl IntoElement {
-    base_button()
-        .w(px(168.0))
-        .p_2()
-        .gap_2()
-        .rounded(move || tokens::radius_lg())
-        .cursor_pointer()
-        .group()
-        .transition_all()
-        .duration(motion::FAST)
-        .hover(|s| s.bg(move || tokens::hover()))
-        .active(|s| s.scale(0.97))
-        .accessibility_label(title.clone())
-        .on_press(move || on_press())
-        .bind_motion(&motion::entering(motion::rise(10.0, motion::SLOW, motion::wave_delay(index))))
-        .child(
-            view()
-                .child(artwork(move || cover.clone(), 152.0, 14.0).shadow_md())
-                .child(
-                    view()
-                        .absolute()
-                        .right(px(8.0))
-                        .bottom(px(8.0))
-                        .size(px(40.0))
-                        .rounded_full()
-                        .items_center()
-                        .justify_center()
-                        .bg_linear_to_br()
-                        .gradient_from(move || tokens::brand_from())
-                        .gradient_to(move || tokens::brand_to())
-                        .text_color(move || tokens::brand_foreground())
-                        .shadow_lg()
-                        .opacity(0.0)
-                        .translate_y(px(6.0))
-                        .transition_all()
-                        .duration(motion::BASE)
-                        .group_hover(|s| s.opacity(1.0).translate_y(px(0.0)))
-                        .child(icon(Icon::Play, 18.0)),
-                ),
-        )
-        .child(text(title).text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).number_of_lines(1).px_1())
-        .child(text(subtitle).text_size(px(12.0)).number_of_lines(1).px_1().text_color(move || tokens::muted_foreground()))
 }
 
 fn recent() -> impl IntoElement {
@@ -178,7 +134,7 @@ fn recent() -> impl IntoElement {
                 .horizontal()
                 .child(view().flex_row().gap_2().children(tracks.clone().into_iter().enumerate().map(move |(i, t)| {
                     let all = tracks.clone();
-                    tile(t.title.clone(), t.artist_or_unknown(), t.artwork.clone(), i, move || player::play_list(all.clone(), i))
+                    cover_tile(t.title.clone(), t.artist_or_unknown(), t.artwork.clone(), i, Some(Icon::Play), move || player::play_list(all.clone(), i))
                 })))
                 .into_element()
         })
@@ -198,7 +154,7 @@ fn playlists() -> impl IntoElement {
                     let id = p.id.clone();
                     let cover = library::playlist_tracks(&p.id).iter().find_map(|t| t.artwork.clone());
                     let count = p.track_ids.len();
-                    tile(p.name.clone(), crate::ui::counted("playlists.count", count), cover, i, move || shell::go(Route::Playlist(id.clone())))
+                    cover_tile(p.name.clone(), crate::ui::counted("playlists.count", count), cover, i, Some(Icon::Play), move || shell::go(Route::Playlist(id.clone())))
                 })))
                 .into_element()
         })

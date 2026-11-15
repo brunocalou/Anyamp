@@ -85,6 +85,9 @@ pub enum Shape {
     LowShelf,
     Peak,
     HighShelf,
+    /// The DJ filter's two sides (gain unused).
+    LowPass,
+    HighPass,
 }
 
 impl Biquad {
@@ -109,6 +112,8 @@ impl Biquad {
                     (a + 1.0) + (a - 1.0) * cos - s,
                 )
             }
+            Shape::LowPass => ((1.0 - cos) / 2.0, 1.0 - cos, (1.0 - cos) / 2.0, 1.0 + alpha, -2.0 * cos, 1.0 - alpha),
+            Shape::HighPass => ((1.0 + cos) / 2.0, -(1.0 + cos), (1.0 + cos) / 2.0, 1.0 + alpha, -2.0 * cos, 1.0 - alpha),
             Shape::HighShelf => {
                 let s = 2.0 * a.sqrt() * alpha;
                 (
@@ -226,6 +231,41 @@ pub fn magnitudes(samples: &[f32]) -> Vec<f32> {
         .collect()
 }
 
+/// The DJ deck's hold on what plays.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Deck {
+    /// Speed: 1 as recorded; below 0 it plays backwards (a scratch).
+    pub rate: f32,
+    /// -1 (low-pass, all the way down) .. 0 (open) .. 1 (high-pass).
+    pub filter: f32,
+    /// 0..1: how much echo.
+    pub echo: f32,
+}
+
+impl Default for Deck {
+    fn default() -> Self {
+        Self { rate: 1.0, filter: 0.0, echo: 0.0 }
+    }
+}
+
+/// The filter the deck's knob asks for, at `rate` Hz; `None` when open.
+pub fn deck_filter(knob: f32, rate: f32) -> Option<Biquad> {
+    if knob.abs() < 0.03 {
+        return None;
+    }
+    // Swept on an octave scale: the ear hears octaves evenly.
+    Some(if knob < 0.0 {
+        Biquad::new(Shape::LowPass, 18_000.0 * 2f32.powf(knob * 9.0), 0.0, rate)
+    } else {
+        Biquad::new(Shape::HighPass, 25.0 * 2f32.powf(knob * 9.0), 0.0, rate)
+    })
+}
+
+/// How loud a record is at `speed` (silent when held still).
+pub fn speed_gain(speed: f32) -> f32 {
+    (speed.abs() * 3.0).min(1.0)
+}
+
 /// `bins` (levels 0..1, linear in frequency up to half the rate) grouped
 /// into `bars` bars spaced as the ear hears.
 pub fn bars(bins: &[f32], bars: usize) -> Vec<f32> {
@@ -287,6 +327,28 @@ mod tests {
         let m = magnitudes(&samples);
         let loudest = m.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).unwrap().0;
         assert_eq!(loudest, 64);
+    }
+
+    #[test]
+    fn the_deck_filter_cuts_its_side() {
+        let tone = |hz: f32, knob: f32| {
+            let mut f = deck_filter(knob, 44100.0).unwrap();
+            let mut peak = 0.0_f32;
+            for i in 0..44100 {
+                let x = (2.0 * std::f32::consts::PI * hz * i as f32 / 44100.0).sin();
+                let y = f.process(0, x);
+                if i > 22050 {
+                    peak = peak.max(y.abs());
+                }
+            }
+            peak
+        };
+        assert!(tone(5000.0, -0.6) < 0.1, "low-pass cuts the highs");
+        assert!(tone(60.0, -0.6) > 0.8, "low-pass keeps the lows");
+        assert!(tone(60.0, 0.6) < 0.1, "high-pass cuts the lows");
+        assert!(deck_filter(0.0, 44100.0).is_none());
+        assert_eq!(speed_gain(0.0), 0.0);
+        assert_eq!(speed_gain(-1.0), 1.0);
     }
 
     #[test]

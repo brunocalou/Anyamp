@@ -1,11 +1,14 @@
 //! The app's pages and players, composed from `ui`.
 
+pub mod dj;
 pub mod home;
 pub mod library;
 pub mod modern;
 pub mod now_playing;
 pub mod player_bar;
 pub mod playlist;
+pub mod playlists;
+pub mod remote_playlist;
 pub mod queue;
 pub mod search;
 pub mod settings;
@@ -13,6 +16,7 @@ pub mod skins;
 pub mod sources;
 pub mod tracks;
 pub mod video;
+pub mod visuals;
 pub mod winamp;
 
 use nsh_core::prelude::*;

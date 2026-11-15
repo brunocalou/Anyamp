@@ -8,10 +8,12 @@ use super::{
     tracks::{Context, Selection, select_button, track_list_narrow},
 };
 use crate::{
-    player, shell,
+    lyrics, player,
+    remote::Load,
+    shell,
     ui::{
-        button::{Size, Variant, icon_button},
-        controls::artwork,
+        button::{Size, Variant, button, icon_button},
+        controls::{Segment, artwork, segmented, spinner},
         icons::Icon,
         motion, tokens,
     },
@@ -279,15 +281,35 @@ pub fn now_playing() -> impl IntoElement {
                         .child(view().bind_opacity(&sheet).child(transport(60.0)))
                         .child(view().bind_opacity(&sheet).child(volume_row(220.0))),
                 )
-                .child(when(move || wide.get(), move || queue(sheet))),
+                .child(when(move || wide.get(), move || side(sheet))),
         )
 }
 
-/// The queue: the shared list, so its tracks can be selected and acted
-/// on (play, add to a playlist, move, remove) and dragged into order.
-fn queue(sheet: AnimatedValue) -> impl IntoElement {
+thread_local! {
+    /// The side panel's tab ("queue" or "lyrics"), kept between openings.
+    static PANEL: std::cell::Cell<Option<Signal<SharedString>>> = const { std::cell::Cell::new(None) };
+}
+
+fn panel() -> Signal<SharedString> {
+    PANEL.with(|p| match p.get() {
+        Some(s) => s,
+        None => {
+            let s = crate::ui::root::run(|| signal(SharedString::from("queue")));
+            p.set(Some(s));
+            s
+        }
+    })
+}
+
+/// The side panel: the queue or the lyrics, a tab each.
+fn side(sheet: AnimatedValue) -> impl IntoElement {
+    let tab = panel();
     let tracks = super::queue::entries();
     let selection = Selection::new(tracks);
+    let options = vec![
+        Segment { value: SharedString::from("queue"), label: Box::new(|| t!("now_playing.queue")), icon: Some(Icon::Queue) },
+        Segment { value: SharedString::from("lyrics"), label: Box::new(|| t!("now_playing.lyrics")), icon: Some(Icon::Lyrics) },
+    ];
     view()
         .w(px(440.0))
         .my_6()
@@ -303,18 +325,184 @@ fn queue(sheet: AnimatedValue) -> impl IntoElement {
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .px_5()
+                .gap_2()
+                .px_4()
                 .pt_4()
                 .pb_2()
-                .child(text(t!("now_playing.queue")).text_size(px(15.0)).font_weight(FontWeight::SEMIBOLD))
-                .child(select_button(selection)),
+                .child(segmented(options, move || tab.get(), move |v| tab.set(v)))
+                .child(when(move || tab.get().as_str() == "queue", move || select_button(selection))),
         )
         .child(view().flex_1().min_h(px(0.0)).child(dynamic(move || {
-            if tracks.with(Vec::is_empty) {
-                return untracked(|| {
-                    text(t!("now_playing.queue_empty")).p_5().text_size(px(13.0)).text_color(move || tokens::muted_foreground()).into_element()
-                });
+            if tab.get().as_str() == "lyrics" {
+                return untracked(|| lyrics_panel().into_element());
             }
-            untracked(move || track_list_narrow(tracks, Context::Queue, selection).into_element())
+            untracked(move || queue(tracks, selection).into_element())
         })))
+}
+
+/// The queue: the shared list, so its tracks can be selected and acted
+/// on (play, add to a playlist, move, remove) and dragged into order.
+fn queue(tracks: Memo<Vec<crate::model::Track>>, selection: Selection) -> impl IntoElement {
+    dynamic(move || {
+        if tracks.with(Vec::is_empty) {
+            return untracked(|| {
+                text(t!("now_playing.queue_empty")).p_5().text_size(px(13.0)).text_color(move || tokens::muted_foreground()).into_element()
+            });
+        }
+        untracked(move || track_list_narrow(tracks, Context::Queue, selection).into_element())
+    })
+}
+
+/// A message in the lyrics panel.
+fn note(message: String) -> AnyElement {
+    text(message).p_5().text_size(px(13.0)).text_center().text_color(move || tokens::muted_foreground()).into_element()
+}
+
+/// The current track's lyrics: timed lines that follow the song, or the
+/// plain words.
+fn lyrics_panel() -> impl IntoElement {
+    let current = computed(|| player::current());
+    let id = computed(move || current.with(|t| t.as_ref().map(|t| t.id.clone())));
+    let state = computed(move || current.with(|t| t.as_ref().map(lyrics::of)));
+    // Rebuilt for a new track or a new answer, not as the song plays.
+    let shape = computed(move || {
+        state.with(|s| match s {
+            None => 0,
+            Some(Load::Idle | Load::Loading) => 1,
+            Some(Load::Failed(_)) => 2,
+            Some(Load::Ready(None)) => 3,
+            Some(Load::Ready(Some(l))) if !l.timed.is_empty() => 5,
+            Some(Load::Ready(Some(l))) if l.plain.iter().any(|l| !l.is_empty()) => 6,
+            Some(Load::Ready(Some(_))) => 4,
+        })
+    });
+    view()
+        .flex_1()
+        .min_h(px(0.0))
+        .child(dynamic(move || {
+            let (shape, _) = (shape.get(), id.get());
+            untracked(move || match shape {
+                0 => note(t!("now_playing.lyrics_nothing")),
+                1 => view().h(px(200.0)).items_center().justify_center().child(spinner(22.0)).into_element(),
+                2 => view()
+                    .items_center()
+                    .gap_3()
+                    .p_5()
+                    .child(note(t!("now_playing.lyrics_failed")))
+                    .child(button(t!("playlists.retry"), Some(Icon::Refresh), Variant::Secondary, Size::Sm, move || {
+                        if let Some(t) = current.get_untracked() {
+                            lyrics::retry(&t);
+                        }
+                    }))
+                    .into_element(),
+                3 => note(t!("now_playing.lyrics_none")),
+                4 => note(t!("now_playing.instrumental")),
+                5 => {
+                    let timed = state.with_untracked(|s| match s {
+                        Some(Load::Ready(Some(l))) => l.timed.clone(),
+                        _ => Vec::new(),
+                    });
+                    timed_lyrics(timed).into_element()
+                }
+                _ => {
+                    let lines = state.with_untracked(|s| match s {
+                        Some(Load::Ready(Some(l))) => l.plain.clone(),
+                        _ => Vec::new(),
+                    });
+                    scroll()
+                        .flex_1()
+                        .child(
+                            view()
+                                .px_6()
+                                .py_5()
+                                .gap_2()
+                                .children(lines.into_iter().map(|l| {
+                                    text(if l.is_empty() { " ".to_owned() } else { l }).text_size(px(17.0)).font_weight(FontWeight::SEMIBOLD)
+                                }))
+                                .child(credit()),
+                        )
+                        .into_element()
+                }
+            })
+        }))
+}
+
+/// Where the lyrics come from.
+fn credit() -> impl IntoElement {
+    text(t!("now_playing.lyrics_credit")).pt_6().text_size(px(11.0)).text_color(move || tokens::muted_foreground())
+}
+
+/// Timed lines: the one being sung bright and kept in the middle, the rest
+/// dimmed; a line pressed plays from there.
+fn timed_lyrics(timed: Vec<(u64, String)>) -> impl IntoElement {
+    // Where the song is now: the last reported position, moved on by the
+    // time since while it plays (a remote player reports every second or so).
+    let anchor = signal((player::position(), nsh_core::time::unix_ms() as u64));
+    effect(move || {
+        let p = player::position();
+        anchor.set((p, nsh_core::time::unix_ms() as u64));
+    });
+    let tick = signal(0_u64);
+    spawn(async move {
+        loop {
+            timer(std::time::Duration::from_millis(150)).await;
+            tick.update(|t| *t = t.wrapping_add(1));
+        }
+    });
+    let lines = timed.clone();
+    let line = computed(move || {
+        tick.get();
+        let (p, at) = anchor.get();
+        let now = if player::is_playing() { p + (nsh_core::time::unix_ms() as u64).saturating_sub(at).min(2500) } else { p };
+        // A moment early: the eye leads the voice.
+        lyrics::line_at(&lines, now + 200)
+    });
+    let refs: Vec<ElementRef> = timed.iter().map(|_| element_ref()).collect();
+    let follow = refs.clone();
+    effect(move || {
+        if let Some(i) = line.get()
+            && let Some(r) = follow.get(i)
+        {
+            r.reveal(RevealOptions::default().vertical(ScrollAlignment::Center).animated(!reduce_motion()));
+        }
+    });
+    scroll().flex_1().child(
+        view()
+            .px_4()
+            .pt(px(120.0))
+            .pb(px(160.0))
+            .gap(px(2.0))
+            .children(timed.into_iter().enumerate().map(move |(i, (ms, words))| {
+                let state = move || match line.get() {
+                    Some(c) if c == i => 0,
+                    Some(c) if c > i => -1,
+                    _ => 1,
+                };
+                nsh_base::button()
+                    .element_ref(&refs[i])
+                    .on_press(move || player::seek(ms))
+                    .accessibility_label(words.clone())
+                    .px_2()
+                    .py(px(6.0))
+                    .rounded(move || tokens::radius_sm())
+                    .cursor_pointer()
+                    .hover(|s| s.bg(move || tokens::hover()))
+                    .focus_visible(|s| s.outline(px(2.0)).outline_color(move || tokens::ring()))
+                    .child(
+                        text(if words.is_empty() { "♪".to_owned() } else { words })
+                            .text_size(px(20.0))
+                            .font_weight(FontWeight::BOLD)
+                            .letter_spacing(px(-0.2))
+                            .transition_all()
+                            .duration(motion::BASE)
+                            .text_color(move || if state() == 0 { tokens::foreground() } else { tokens::muted_foreground() })
+                            .opacity(move || match state() {
+                                0 => 1.0_f32,
+                                -1 => 0.45,
+                                _ => 0.7,
+                            }),
+                    )
+            }))
+            .child(view().px_2().child(credit())),
+    )
 }
