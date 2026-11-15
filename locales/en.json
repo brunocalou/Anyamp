@@ -8,6 +8,9 @@
     "save": "Save"
   },
   "nav": {
+    "back": "Back",
+    "forward": "Forward",
+    "toggle_sidebar": "Show or hide the sidebar",
     "home": "Home",
     "search": "Search",
     "library": "Library",
@@ -16,7 +19,7 @@
     "sources": "Sources",
     "skins": "Skins",
     "settings": "Settings",
-    "video": "Video",
+    "video": "Visualizer",
     "queue": "Queue",
     "dj": "DJ"
   },
@@ -84,10 +87,9 @@
     "seek": "Position",
     "shuffle": "Shuffle",
     "stop": "Stop",
-    "switch_to_winamp": "Switch to the Winamp player",
-    "toggle_mode": "Switch player",
     "unknown_source": "No plugin plays tracks from %{source}.",
-    "volume": "Volume"
+    "volume": "Volume",
+    "winamp_player": "Winamp player"
   },
   "playlists": {
     "count": "%{count} tracks",
@@ -309,7 +311,7 @@
     "nebula": "Nebula",
     "idle": "Play something to see it here.",
     "subtitle": "Videos and visual effects that move with the music.",
-    "open": "Open in the Video view",
+    "open": "Open in the Visualizer",
     "waterfall": "Waterfall",
     "live": "Live audio",
     "listening": "Listening…",

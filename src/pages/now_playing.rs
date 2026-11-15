@@ -205,6 +205,8 @@ pub fn now_playing() -> impl IntoElement {
                 .items_center()
                 .justify_between()
                 .px_6()
+                // Past the traffic lights, where the window has no title bar.
+                .pl(move || px(nsh_core::element::desktop::title_bar().left.0.max(24.0)))
                 .pt_safe_area_plus(px(14.0))
                 .h(px(64.0))
                 .window_drag(true)

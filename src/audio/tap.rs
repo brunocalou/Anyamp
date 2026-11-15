@@ -6,13 +6,18 @@
 //! streamed or protected), but the system mixes it like any other sound.
 //! macOS asks once for permission ("record audio from other apps"); the
 //! tap only runs while a view wants it.
+//!
+//! The DJ deck taps them too ([`want_live`]): then the tap leaves out
+//! Anyamp's own process (its engine plays what the tap hears), mutes the
+//! web views at the source, and keeps their sound in stereo, at full rate,
+//! for the engine to take ([`take_live`]).
 
 use std::{
     ffi::{CStr, c_void},
     ptr::NonNull,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
     },
 };
 
@@ -21,7 +26,7 @@ use objc2_core_audio::{
     AudioDeviceCreateIOProcID, AudioDeviceDestroyIOProcID, AudioDeviceIOProcID, AudioDeviceStart, AudioDeviceStop,
     AudioHardwareCreateAggregateDevice, AudioHardwareCreateProcessTap, AudioHardwareDestroyAggregateDevice,
     AudioHardwareDestroyProcessTap, AudioObjectGetPropertyData, AudioObjectGetPropertyDataSize, AudioObjectID,
-    AudioObjectPropertyAddress, CATapDescription, kAudioAggregateDeviceIsPrivateKey, kAudioAggregateDeviceNameKey,
+    AudioObjectPropertyAddress, CATapDescription, CATapMuteBehavior, kAudioDevicePropertyNominalSampleRate, kAudioAggregateDeviceIsPrivateKey, kAudioAggregateDeviceNameKey,
     kAudioAggregateDeviceTapAutoStartKey, kAudioAggregateDeviceTapListKey, kAudioAggregateDeviceUIDKey,
     kAudioHardwarePropertyProcessObjectList, kAudioObjectPropertyElementMain, kAudioObjectPropertyScopeGlobal,
     kAudioObjectSystemObject, kAudioProcessPropertyBundleID, kAudioProcessPropertyPID, kAudioSubTapDriftCompensationKey,
@@ -33,13 +38,31 @@ use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSObject, NSString};
 /// Samples kept for analysis (as the engine's).
 const SCOPE: usize = 1024;
 
+/// Most the live buffer holds before the engine takes it (seconds).
+const LIVE_SECONDS: usize = 2;
+
 struct Ring {
     samples: Mutex<(Vec<f32>, usize)>,
     /// When it last heard something (ms since the epoch).
     heard_ms: AtomicU64,
+    /// For the DJ deck: whether to keep the sound, the sound kept since the
+    /// engine last took it (interleaved stereo) and its rate.
+    live: AtomicBool,
+    live_samples: Mutex<Vec<f32>>,
+    live_rate: AtomicU32,
+}
+
+/// What the tap is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mode {
+    /// The visualizers: everything Anyamp plays, heard as it plays.
+    Listen,
+    /// The DJ deck: the web views alone, muted, for the engine to play.
+    Live,
 }
 
 struct Tap {
+    mode: Mode,
     tap: AudioObjectID,
     device: AudioObjectID,
     proc_id: AudioDeviceIOProcID,
@@ -68,6 +91,11 @@ static RING: Mutex<Option<Arc<Ring>>> = Mutex::new(None);
 static FAILED_MS: AtomicU64 = AtomicU64::new(0);
 /// Why it last failed.
 static ERROR: Mutex<Option<String>> = Mutex::new(None);
+/// What the visualizers and the DJ deck want.
+static WANT_LISTEN: AtomicBool = AtomicBool::new(false);
+static WANT_LIVE: AtomicBool = AtomicBool::new(false);
+/// A tap is being started (off the caller's thread).
+static STARTING: AtomicBool = AtomicBool::new(false);
 
 fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
@@ -113,9 +141,9 @@ unsafe fn get_string(object: AudioObjectID, selector: u32) -> Option<String> {
     Some(s.to_string())
 }
 
-/// The audio process objects that play for Anyamp: its own, and its web
-/// views' helpers.
-fn our_processes() -> Vec<AudioObjectID> {
+/// The audio process objects that play for Anyamp: its web views' helpers,
+/// and its own process unless `web_only`.
+fn our_processes(web_only: bool) -> Vec<AudioObjectID> {
     let me = std::process::id() as i32;
     let addr = address(kAudioHardwarePropertyProcessObjectList);
     let system = kAudioObjectSystemObject as AudioObjectID;
@@ -135,7 +163,7 @@ fn our_processes() -> Vec<AudioObjectID> {
         .filter(|&object| {
             let Some(pid) = (unsafe { get::<i32>(object, kAudioProcessPropertyPID) }) else { return false };
             if pid == me {
-                return true;
+                return !web_only;
             }
             let responsible = unsafe { responsibility_get_pid_responsible_for_pid(pid) };
             let bundle = unsafe { get_string(object, kAudioProcessPropertyBundleID) }.unwrap_or_default();
@@ -148,7 +176,8 @@ fn key(k: &CStr) -> Retained<NSString> {
     NSString::from_str(k.to_str().unwrap_or_default())
 }
 
-/// The device's callback: the tap's samples, mixed to mono, into the ring.
+/// The device's callback: the tap's samples, mixed to mono, into the ring
+/// (and kept in stereo for the DJ deck when it is live).
 unsafe extern "C-unwind" fn on_audio(
     _device: AudioObjectID,
     _now: NonNull<AudioTimeStamp>,
@@ -171,6 +200,25 @@ unsafe extern "C-unwind" fn on_audio(
         }
         unsafe { std::slice::from_raw_parts(b.mData as *const f32, b.mDataByteSize as usize / 4) }
     };
+    if ring.live.load(Ordering::Relaxed)
+        && let Ok(mut live) = ring.live_samples.try_lock()
+    {
+        let cap = ring.live_rate.load(Ordering::Relaxed).max(48_000) as usize * 2 * LIVE_SECONDS;
+        if live.len() < cap {
+            if count >= 2 {
+                for (a, b) in read(&buffers[0]).iter().zip(read(&buffers[1])) {
+                    live.push(*a);
+                    live.push(*b);
+                }
+            } else {
+                let channels = buffers[0].mNumberChannels.max(1) as usize;
+                for frame in read(&buffers[0]).chunks(channels) {
+                    live.push(frame[0]);
+                    live.push(*frame.get(1).unwrap_or(&frame[0]));
+                }
+            }
+        }
+    }
     let Ok(mut guard) = ring.samples.try_lock() else { return 0 };
     let (buf, at) = &mut *guard;
     let mut loud = false;
@@ -198,8 +246,8 @@ unsafe extern "C-unwind" fn on_audio(
     0
 }
 
-fn start() -> Result<Tap, String> {
-    let processes = our_processes();
+fn start(mode: Mode) -> Result<Tap, String> {
+    let processes = our_processes(mode == Mode::Live);
     if processes.is_empty() {
         return Err("no audio process of Anyamp's yet".into());
     }
@@ -210,6 +258,10 @@ fn start() -> Result<Tap, String> {
     unsafe {
         description.setName(&NSString::from_str("Anyamp visualizer"));
         description.setPrivate(true);
+        if mode == Mode::Live {
+            // Anyamp's engine plays it instead, through the deck.
+            description.setMuteBehavior(CATapMuteBehavior::Muted);
+        }
     }
     let mut tap: AudioObjectID = 0;
     let status = unsafe { AudioHardwareCreateProcessTap(Some(&description), &mut tap) };
@@ -253,8 +305,20 @@ fn start() -> Result<Tap, String> {
     let ring = RING
         .lock()
         .unwrap()
-        .get_or_insert_with(|| Arc::new(Ring { samples: Mutex::new((vec![0.0; SCOPE], 0)), heard_ms: AtomicU64::new(0) }))
+        .get_or_insert_with(|| {
+            Arc::new(Ring {
+                samples: Mutex::new((vec![0.0; SCOPE], 0)),
+                heard_ms: AtomicU64::new(0),
+                live: AtomicBool::new(false),
+                live_samples: Mutex::new(Vec::new()),
+                live_rate: AtomicU32::new(0),
+            })
+        })
         .clone();
+    let rate = unsafe { get::<f64>(device, kAudioDevicePropertyNominalSampleRate) }.unwrap_or(0.0);
+    ring.live_rate.store(rate as u32, Ordering::SeqCst);
+    ring.live_samples.lock().unwrap().clear();
+    ring.live.store(mode == Mode::Live, Ordering::SeqCst);
     let mut proc_id: AudioDeviceIOProcID = None;
     let status = unsafe { AudioDeviceCreateIOProcID(device, Some(on_audio), Arc::as_ptr(&ring) as *mut c_void, NonNull::from(&mut proc_id)) };
     if status != 0 {
@@ -265,40 +329,89 @@ fn start() -> Result<Tap, String> {
         return Err(format!("no callback ({status})"));
     }
     let status = unsafe { AudioDeviceStart(device, proc_id) };
-    let made = Tap { tap, device, proc_id, _ring: ring };
+    let made = Tap { mode, tap, device, proc_id, _ring: ring };
     if status != 0 {
         return Err(format!("the tap did not start ({status})"));
     }
-    log::info!("tap: hearing {} process(es)", processes.len());
+    log::info!("tap: hearing {} process(es) ({mode:?}, {rate} Hz)", processes.len());
     Ok(made)
 }
 
-/// Runs the tap (`true`) or stops it. Starting happens off the caller's
-/// thread (macOS may ask the user first) and is not retried for a while
-/// after it failed.
+/// Runs the tap for the visualizers (`true`) or no longer for them.
 pub fn want(on: bool) {
-    let running = TAP.lock().map(|t| t.is_some()).unwrap_or(false);
-    if !on {
-        if running {
-            TAP.lock().unwrap().take();
+    WANT_LISTEN.store(on, Ordering::SeqCst);
+    reconcile();
+}
+
+/// Runs the tap for the DJ deck (`true`) or no longer for it: the web views
+/// muted, their sound kept for [`take_live`].
+pub fn want_live(on: bool) {
+    WANT_LIVE.store(on, Ordering::SeqCst);
+    reconcile();
+}
+
+/// Starts, switches or stops the tap for what is wanted (the deck before
+/// the visualizers). Starting happens off the caller's thread (macOS may
+/// ask the user first) and is not retried for a while after it failed.
+fn reconcile() {
+    let wanted = if WANT_LIVE.load(Ordering::SeqCst) {
+        Some(Mode::Live)
+    } else if WANT_LISTEN.load(Ordering::SeqCst) {
+        Some(Mode::Listen)
+    } else {
+        None
+    };
+    let running = TAP.lock().ok().and_then(|t| t.as_ref().map(|t| t.mode));
+    if running == wanted {
+        return;
+    }
+    if running.is_some() {
+        // A muted tap must not outlive the deck, nor a tap the views.
+        TAP.lock().unwrap().take();
+        if let Some(ring) = RING.lock().unwrap().as_ref() {
+            ring.live.store(false, Ordering::SeqCst);
         }
+    }
+    let Some(mode) = wanted else { return };
+    if STARTING.load(Ordering::SeqCst) || now_ms().saturating_sub(FAILED_MS.load(Ordering::Relaxed)) < 15_000 {
         return;
     }
-    if running || now_ms().saturating_sub(FAILED_MS.load(Ordering::Relaxed)) < 15_000 {
-        return;
-    }
+    STARTING.store(true, Ordering::SeqCst);
     FAILED_MS.store(now_ms(), Ordering::Relaxed);
-    std::thread::spawn(|| match start() {
-        Ok(tap) => {
-            FAILED_MS.store(0, Ordering::Relaxed);
-            *ERROR.lock().unwrap() = None;
-            *TAP.lock().unwrap() = Some(tap);
+    std::thread::spawn(move || {
+        match start(mode) {
+            Ok(tap) => {
+                FAILED_MS.store(0, Ordering::Relaxed);
+                *ERROR.lock().unwrap() = None;
+                *TAP.lock().unwrap() = Some(tap);
+            }
+            Err(e) => {
+                log::warn!("tap: {e}");
+                *ERROR.lock().unwrap() = Some(e);
+            }
         }
-        Err(e) => {
-            log::warn!("tap: {e}");
-            *ERROR.lock().unwrap() = Some(e);
-        }
+        STARTING.store(false, Ordering::SeqCst);
+        // What is wanted may have changed while it started.
+        reconcile();
     });
+}
+
+/// Whether the tap runs for the DJ deck.
+pub fn live() -> bool {
+    TAP.lock().ok().is_some_and(|t| t.as_ref().is_some_and(|t| t.mode == Mode::Live))
+}
+
+/// The DJ deck's sound since the last call (interleaved stereo) and its rate.
+pub fn take_live() -> (Vec<f32>, u32) {
+    RING.lock()
+        .ok()
+        .and_then(|r| {
+            r.as_ref().map(|r| {
+                let samples = std::mem::take(&mut *r.live_samples.lock().unwrap());
+                (samples, r.live_rate.load(Ordering::SeqCst))
+            })
+        })
+        .unwrap_or_default()
 }
 
 /// Whether the tap runs, and why it does not when it failed.

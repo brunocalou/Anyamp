@@ -50,6 +50,33 @@ fn home_shows_and_the_library_starts_empty() -> Result<(), String> {
 }
 
 #[test]
+fn back_and_forward_walk_the_pages_visited() -> Result<(), String> {
+    let mut app = start();
+    app.press("label:Library")?;
+    app.wait_for("Nothing here yet")?;
+    app.press("label:Settings")?;
+    app.press("label:Back")?;
+    app.wait_for("Nothing here yet")?;
+    app.press("label:Back")?;
+    app.wait_for("All your music. Every source. One player.")?;
+    app.press("label:Forward")?;
+    app.wait_for("Nothing here yet")?;
+    Ok(())
+}
+
+#[test]
+fn the_sidebar_collapses_to_its_icons() -> Result<(), String> {
+    let mut app = start();
+    assert!(app.screen().selected("label:Show or hide the sidebar")?);
+    app.press("label:Show or hide the sidebar")?;
+    assert!(!app.screen().selected("label:Show or hide the sidebar")?);
+    // Its pages are still a press away.
+    app.press("label:Library")?;
+    app.wait_for("Nothing here yet")?;
+    Ok(())
+}
+
+#[test]
 fn a_new_playlist_opens_and_can_be_found() -> Result<(), String> {
     let mut app = start();
     app.press("label:New playlist")?;
@@ -79,12 +106,15 @@ fn sources_list_every_plugin() -> Result<(), String> {
 }
 
 #[test]
-fn the_player_switch_selects_winamp() -> Result<(), String> {
+fn the_bolt_switches_to_winamp_and_keeps_the_bar() -> Result<(), String> {
     let mut app = start();
-    app.press("text:Winamp")?;
-    // The Winamp player opens a window of its own; the switch shows it chosen.
-    app.wait_for("role:tab[Winamp]")?;
-    assert!(app.screen().selected("role:tab[Winamp]")?);
+    assert!(!app.screen().selected("label:Winamp player")?);
+    app.press("label:Winamp player")?;
+    // The Winamp player opens a window of its own; the bar stays, its bolt lit.
+    app.wait_for("label:Open Now Playing")?;
+    assert!(app.screen().selected("label:Winamp player")?);
+    app.press("label:Winamp player")?;
+    assert!(!app.screen().selected("label:Winamp player")?);
     Ok(())
 }
 

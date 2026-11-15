@@ -89,7 +89,7 @@ fn frame(content: AnyElement) -> View {
                 let (l, t, r, b) = crate::shell::stage_frame();
                 s.left(px(l)).top(px(t)).w(px((w - l - r).max(160.0))).h(px((h - t - b).max(90.0)))
             } else {
-                let bottom = if crate::settings::get(|s| s.player_mode) == crate::settings::PlayerMode::Modern { 108.0 } else { 20.0 };
+                let bottom = 108.0;
                 s.left(px(w - 20.0 - 320.0)).top(px(h - bottom - 180.0)).w(px(320.0)).h(px(180.0))
             }
         })

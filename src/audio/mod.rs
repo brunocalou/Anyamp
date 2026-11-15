@@ -88,6 +88,36 @@ pub fn waveform(points: usize) -> Vec<f32> {
 #[cfg(target_os = "macos")]
 mod tap;
 
+/// Plays what the web views play through the DJ deck (`true`), or stops:
+/// a muted tap on them feeds the engine, so the deck's scratches (back
+/// too), filter and echo work on Spotify and YouTube. macOS only; called
+/// again while the deck is open, it starts once the tap is up.
+pub fn live(on: bool) {
+    #[cfg(target_os = "macos")]
+    {
+        tap::want_live(on);
+        if on && tap::live() {
+            if !native::live_open() {
+                native::open_live(tap::take_live);
+            }
+        } else {
+            native::stop_live();
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = on;
+}
+
+/// Whether the DJ deck plays the web views live ([`live`]).
+pub fn live_running() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        tap::live() && native::live_running()
+    }
+    #[cfg(not(target_os = "macos"))]
+    false
+}
+
 /// Listens (`true`) to what the web views play, for the visualizers: the
 /// system's process tap on macOS; nothing elsewhere.
 pub fn listen(on: bool) {

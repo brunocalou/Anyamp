@@ -7,7 +7,7 @@ use nsh_core::prelude::*;
 use crate::{
     model::format_time,
     player::{self, Status},
-    settings::Repeat,
+    settings::{self, PlayerMode, Repeat},
     shell,
     ui::{
         button::{Size, Variant, icon_button, toggle_icon_button},
@@ -207,7 +207,13 @@ pub fn player_bar() -> impl IntoElement {
                 .justify_end()
                 .gap_2()
                 .child(when(move || wide.get(), || volume_row(150.0)))
-                .child(icon_button(Icon::Bolt, t!("player.switch_to_winamp"), Variant::Ghost, Size::Md, shell::toggle_player_mode))
+                .child(toggle_icon_button(
+                    || Icon::Bolt,
+                    || settings::get(|s| s.player_mode == PlayerMode::Winamp),
+                    t!("player.winamp_player"),
+                    Size::Md,
+                    shell::toggle_player_mode,
+                ))
                 .child(icon_button(Icon::Expand, t!("player.open_now_playing"), Variant::Ghost, Size::Md, || shell::set_now_playing(true))),
         )
         .child(

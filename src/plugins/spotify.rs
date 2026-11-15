@@ -195,9 +195,31 @@ const BOOT: &str = r#"
     if (String(k).toLowerCase() === 'authorization') grab(this.__u, { authorization: v });
     return setHeader.apply(this, arguments);
   };
-  // The player's media element (often outside the page), for the deck.
+  // The asked-for track stops itself at its end, before Spotify can start
+  // anything after it (its queue, autoplay): a moment before the media's
+  // end it pauses, and that is the end Anyamp's queue goes on from. (Only
+  // when the media is that one track: its length is the track's.)
+  const nearEnd = (m) => {
+    if (!st.actual || st.moved || m !== st.media || m.paused) return;
+    const d = m.duration;
+    if (!isFinite(d) || !st.actualDur || Math.abs(d * 1000 - st.actualDur) > 2500) return;
+    if (d - m.currentTime > 0.35 || Date.now() - (st.seekAt || 0) < 1500) return;
+    st.moved = true;
+    m.pause();
+    const b = btn('control-button-playpause');
+    if (b && isPause(label(b))) b.click();
+  };
+  // The player's media element (often outside the page), for the deck and
+  // the end.
   const mplay = HTMLMediaElement.prototype.play;
-  HTMLMediaElement.prototype.play = function () { st.media = this; return mplay.apply(this, arguments); };
+  HTMLMediaElement.prototype.play = function () {
+    st.media = this;
+    if (!this.__anyampEnd) {
+      this.__anyampEnd = true;
+      this.addEventListener('timeupdate', () => nearEnd(this));
+    }
+    return mplay.apply(this, arguments);
+  };
   const sleep = (ms) => new Promise(r => setTimeout(r, ms));
   const until = async (f, ms) => { const end = Date.now() + ms; while (Date.now() < end) { const v = f(); if (v) return v; await sleep(250); } return null; };
   window.__anyamp = {
@@ -349,7 +371,31 @@ const BOOT: &str = r#"
     addTo(uri, uris) { return this.mutate('addToPlaylist', { playlistUri: uri, playlistItemUris: uris, newPosition: { moveType: 'BOTTOM_OF_PLAYLIST', fromUid: null } }); },
     removeFrom(uri, uids) { return this.mutate('removeFromPlaylist', { playlistUri: uri, uids }); },
     follow(uri, on) { return this.mutate(on ? 'addToLibrary' : 'removeFromLibrary', { libraryItemUris: [uri] }); },
+    // Spotify's own ways of playing past a track (Autoplay, Crossfade,
+    // Automix) off, in its settings, once a session: Anyamp's queue decides
+    // what follows, without a fade into something else.
+    async settle() {
+      st.settled = true;
+      go('/preferences');
+      const ready = await until(() => document.querySelector('input[id^="desktop.settings"], input[id^="settings."]'), 8000);
+      if (!ready) return 0;
+      // The playback section can come a moment after the rest.
+      await sleep(1200);
+      const off = /autoplay|auto-play|crossfade|automix|reprodu[cç][aã]o autom[aá]tica|reproducci[oó]n autom[aá]tica|transi[cç][aã]o|mixagem autom/i;
+      let n = 0;
+      for (const input of document.querySelectorAll('input[type="checkbox"]')) {
+        if (/^ot-|^chkbox|^select-all/.test(input.id) || !input.checked) continue;
+        const row = ((input.closest('div[class]') || {}).parentElement || {}).innerText || '';
+        if (off.test(input.id) || (row.length < 200 && off.test(row))) {
+          input.click();
+          n++;
+          await sleep(250);
+        }
+      }
+      return n;
+    },
     async play(id) {
+      if (!st.settled) { try { await this.settle(); } catch (e) {} }
       st.expect = id;
       st.actual = null;
       st.moved = false;

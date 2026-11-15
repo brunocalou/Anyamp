@@ -159,6 +159,8 @@ struct Hand {
 /// The deck's state, moved about 60 times a second.
 #[derive(Clone, Debug, Default)]
 struct Deck {
+    /// Seconds the music has played here: the strobe light's clock, which
+    /// stops with it (the dots hold still while paused).
     time: f32,
     /// The record's turn.
     angle: f32,
@@ -200,8 +202,10 @@ impl Deck {
 /// Moves the deck on by `dt` seconds.
 fn tick(d: &mut Deck, g: &Geo, dt: f32) {
     let now = nsh_core::time::unix_ms();
-    d.time += dt;
     let status = untracked(player::status);
+    if status == Status::Playing {
+        d.time += dt;
+    }
     let current = untracked(player::current);
     // A new track: the record slides out of its sleeve.
     let id = current.as_ref().map(|t| t.id.clone());
@@ -620,7 +624,15 @@ pub fn page() -> impl IntoElement {
         let now = nsh_core::time::unix_ms();
         let dt = ((now - last.replace(now)) / 1000.0) as f32;
         let g = geo.get_untracked();
-        deck.update(|d| tick(d, &g, dt.clamp(0.0, 0.1)));
+        // A provider's page plays through the deck live where it can.
+        let fresh = deck::keep_live();
+        deck.update(|d| {
+            if fresh {
+                // Sent again, whole, to the live engine.
+                d.sent.rate = -100.0;
+            }
+            tick(d, &g, dt.clamp(0.0, 0.1))
+        });
     });
     // Leaving the deck puts the sound back as recorded.
     cleanup(deck::reset);
@@ -878,6 +890,9 @@ fn controls(g: Geo, deck: Signal<Deck>, caps: Memo<deck::Caps>) -> impl IntoElem
                         .label(t!("dj.pitch"))
                         .claim_touches(TouchClaim::on_start().ask(|r: &ClaimRequest| r.claim()))
                         .keep_touches(true)
+                        // Presses land on the track alone: a location in the
+                        // thumb (which moves with the value) would fight it.
+                        .pointer_events(PointerEvents::BoxOnly)
                         .on_responder_grant(move |e: &ResponderEvent| set_pitch(deck, e.location.y.0, fader_h))
                         .on_responder_move(move |e: &ResponderEvent| set_pitch(deck, e.location.y.0, fader_h))
                         .opacity(move || if caps.get().speed { 1.0_f32 } else { 0.4 })

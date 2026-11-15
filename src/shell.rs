@@ -1,10 +1,13 @@
-//! The app's frame: the sidebar (icons only on narrow windows, a tab bar on
-//! phones), the current page, and the player of the user's choice.
+//! The app's frame: the sidebar (icons only on narrow windows or when
+//! collapsed, a tab bar on phones), the current page, and the player of the
+//! user's choice. On the desktops the window has no system title bar: the
+//! traffic lights sit over the sidebar, beside its toggle and the back /
+//! forward buttons, which walk the pages visited.
 
 use std::cell::Cell;
 
 use nsh_base::button as base_button;
-use nsh_core::prelude::*;
+use nsh_core::{element::desktop::title_bar, prelude::*};
 
 use crate::{
     library, pages,
@@ -41,6 +44,24 @@ pub enum Route {
 thread_local! {
     static ROUTE: Cell<Option<Signal<Route>>> = const { Cell::new(None) };
     static NOW_PLAYING: Cell<Option<Signal<bool>>> = const { Cell::new(None) };
+    /// The pages visited before the current one (newest last), and those
+    /// left by going back (the next one last).
+    static HISTORY: Cell<Option<Signal<History>>> = const { Cell::new(None) };
+    /// The sidebar opened wide on a narrow window (until it closes).
+    static NARROW_OPEN: Cell<Option<Signal<bool>>> = const { Cell::new(None) };
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+struct History {
+    back: Vec<Route>,
+    forward: Vec<Route>,
+}
+
+/// Most pages remembered to go back to.
+const HISTORY_MAX: usize = 100;
+
+fn history() -> Signal<History> {
+    HISTORY.with(|h| h.get()).expect("the shell makes the history")
 }
 
 fn route_signal() -> Signal<Route> {
@@ -58,9 +79,60 @@ fn route_is(target: &Route) -> bool {
     current == *target || (*target == Route::Playlists && matches!(current, Route::RemotePlaylist(..)))
 }
 
-/// Goes to `route`.
+/// Goes to `route`, remembering the page it leaves to go back to.
 pub fn go(route: Route) {
-    route_signal().set(route);
+    let current = untracked(route_signal);
+    let from = current.get_untracked();
+    if from == route {
+        return;
+    }
+    history().update(|h| {
+        h.back.push(from);
+        if h.back.len() > HISTORY_MAX {
+            h.back.remove(0);
+        }
+        h.forward.clear();
+    });
+    current.set(route);
+}
+
+/// Whether there is a page to go back / forward to (tracked).
+pub fn can_go_back() -> bool {
+    history().with(|h| !h.back.is_empty())
+}
+
+pub fn can_go_forward() -> bool {
+    history().with(|h| !h.forward.is_empty())
+}
+
+/// Goes back to the page before.
+pub fn go_back() {
+    let current = route_signal();
+    let mut to = None;
+    history().update(|h| {
+        if let Some(r) = h.back.pop() {
+            h.forward.push(current.get_untracked());
+            to = Some(r);
+        }
+    });
+    if let Some(r) = to {
+        current.set(r);
+    }
+}
+
+/// Goes forward again to the page left by going back.
+pub fn go_forward() {
+    let current = route_signal();
+    let mut to = None;
+    history().update(|h| {
+        if let Some(r) = h.forward.pop() {
+            h.back.push(current.get_untracked());
+            to = Some(r);
+        }
+    });
+    if let Some(r) = to {
+        current.set(r);
+    }
 }
 
 /// Whether the Now Playing view is open (tracked).
@@ -144,13 +216,59 @@ pub fn bar_cover() -> ElementRef {
 
 /// The sidebar's width now (0 on phones).
 pub fn sidebar_width() -> f32 {
+    match width_class() {
+        Width::Phone => 0.0,
+        _ if sidebar_compact() => 64.0,
+        _ => 236.0,
+    }
+}
+
+/// The height of the window's title row (the traffic lights' row): the
+/// sidebar's top, where its toggle and the back / forward buttons are.
+pub const TITLE_ROW: f32 = 52.0;
+
+/// How far down the page starts (tracked): under the title row where the
+/// system's title bar is hidden (or the row's buttons would cover it).
+pub fn content_top() -> f32 {
+    let bar = title_bar().top.0;
+    if bar > 0.0 {
+        bar
+    } else if width_class() != Width::Phone && sidebar_compact() {
+        TITLE_ROW
+    } else {
+        0.0
+    }
+}
+
+/// The window's width class (tracked).
+fn width_class() -> Width {
     let w = window().width.0;
     if w < 640.0 {
-        0.0
+        Width::Phone
     } else if w < 980.0 {
-        64.0
+        Width::Narrow
     } else {
-        236.0
+        Width::Wide
+    }
+}
+
+/// Whether the sidebar shows its icons alone (tracked): collapsed by the
+/// user on wide windows; on narrow ones, unless opened for the moment.
+pub fn sidebar_compact() -> bool {
+    match width_class() {
+        Width::Wide => settings::get(|s| s.sidebar_collapsed),
+        _ => !NARROW_OPEN.with(|n| n.get()).is_some_and(|n| n.get()),
+    }
+}
+
+/// Collapses the sidebar to its icons, or opens it, the page sliding over
+/// with it.
+pub fn toggle_sidebar() {
+    motion::relayout(motion::BASE);
+    if untracked(width_class) == Width::Wide {
+        settings::update(|s| s.sidebar_collapsed = !s.sidebar_collapsed);
+    } else if let Some(n) = NARROW_OPEN.with(|n| n.get()) {
+        n.update(|o| *o = !*o);
     }
 }
 
@@ -161,9 +279,9 @@ pub const STAGE_TOP: f32 = 132.0;
 /// insets (tracked), where the video player sits while the view is open.
 pub fn stage_frame() -> (f32, f32, f32, f32) {
     let g = crate::pages::gutter();
-    let bar = if settings::get(|s| s.player_mode) == PlayerMode::Modern { 88.0 } else { 0.0 };
+    let bar = 88.0;
     let tabs = if window().width.0 < 640.0 { 58.0 } else { 0.0 };
-    (sidebar_width() + g, STAGE_TOP, g, bar + tabs + g)
+    (sidebar_width() + g, content_top() + STAGE_TOP, g, bar + tabs + g)
 }
 
 /// The window's width class.
@@ -178,6 +296,9 @@ enum Width {
 pub fn init() {
     ROUTE.with(|r| r.set(Some(signal(Route::Home))));
     NOW_PLAYING.with(|n| n.set(Some(signal(false))));
+    HISTORY.with(|h| h.set(Some(signal(History::default()))));
+    NARROW_OPEN.with(|n| n.set(Some(signal(false))));
+    crate::deck::init();
 }
 
 /// The shell, made again when the language changes so every text is in it.
@@ -190,20 +311,15 @@ pub fn localized() -> impl IntoElement {
 }
 
 fn shell() -> impl IntoElement {
-    let width = computed(|| {
-        let w = window().width.0;
-        if w < 640.0 {
-            Width::Phone
-        } else if w < 980.0 {
-            Width::Narrow
-        } else {
-            Width::Wide
-        }
-    });
+    let width = computed(width_class);
+    let compact = computed(sidebar_compact);
     let mode = computed(|| settings::get(|s| s.player_mode));
     on_key("mod+shift+w", |_| toggle_player_mode());
     on_key("mod+k", |_| go(Route::Search));
     on_key("mod+,", |_| go(Route::Settings));
+    on_key("mod+[", |_| go_back());
+    on_key("mod+]", |_| go_forward());
+    on_key("mod+alt+s", |_| toggle_sidebar());
     view()
         .flex_1()
         .flex_row()
@@ -211,18 +327,20 @@ fn shell() -> impl IntoElement {
             let uris = e.uris.clone();
             spawn(skins::install_dropped(uris));
         })
-        .child(when(move || width.get() != Width::Phone, move || sidebar(move || width.get() == Width::Narrow)))
+        .child(when(move || width.get() != Width::Phone, move || sidebar(move || compact.get())))
         .child(
             view()
                 .flex_1()
                 .min_w(px(0.0))
+                // The title row over the page: the window moves by it.
+                .child(view().h(move || px(content_top())).window_drag(true))
                 .child(content())
-                .child(when(move || mode.get() == PlayerMode::Modern, || {
-                    // Slides down under Now Playing as it opens, and back up.
-                    view().bind_translate_y(&bar_shift()).child(crate::pages::player_bar::player_bar())
-                }))
+                // Slides down under Now Playing as it opens, and back up. It
+                // stays with the Winamp player too, its bolt lit.
+                .child(view().bind_translate_y(&bar_shift()).child(crate::pages::player_bar::player_bar()))
                 .child(when(move || width.get() == Width::Phone, tab_bar)),
         )
+        .child(title_controls(move || width.get() != Width::Phone))
         .child(when(now_playing_open, crate::pages::now_playing::now_playing))
         .child(when(move || mode.get() == PlayerMode::Winamp, crate::pages::winamp::winamp))
 }
@@ -322,14 +440,15 @@ fn section_label(label: impl Fn() -> String + 'static, compact: impl Fn() -> boo
 
 fn sidebar(compact: impl Fn() -> bool + Copy + 'static) -> impl IntoElement {
     view()
+        // Its width moves with the layout ([`toggle_sidebar`]).
         .w(move || px(if compact() { 64.0 } else { 236.0 }))
-        .transition_all()
-        .duration(motion::BASE)
         .bg(move || tokens::sidebar())
         .border_r_1()
         .border_color(move || tokens::border())
         .pt_safe_area()
-        .child(brand(compact))
+        // Under the traffic lights and the row's buttons; the window moves
+        // by it.
+        .child(view().h(px(TITLE_ROW)).window_drag(true))
         .child(
             scroll().flex_1().child(
                 view()
@@ -341,7 +460,7 @@ fn sidebar(compact: impl Fn() -> bool + Copy + 'static) -> impl IntoElement {
                     .child(nav_item(Icon::Library, || t!("nav.library"), Route::Library, compact))
                     .child(nav_item(Icon::Collection, || t!("nav.playlists"), Route::Playlists, compact))
                     .child(nav_item(Icon::Queue, || t!("nav.queue"), Route::Queue, compact))
-                    .child(nav_item(Icon::Film, || t!("nav.video"), Route::Video, compact))
+                    .child(nav_item(Icon::Waves, || t!("nav.video"), Route::Video, compact))
                     .child(nav_item(Icon::Disc, || t!("nav.dj"), Route::Dj, compact))
                     .child(
                         view()
@@ -371,62 +490,37 @@ fn sidebar(compact: impl Fn() -> bool + Copy + 'static) -> impl IntoElement {
                     .child(nav_item(Icon::Settings, || t!("nav.settings"), Route::Settings, compact)),
             ),
         )
-        .child(mode_switch(compact))
 }
 
-fn brand(compact: impl Fn() -> bool + Copy + 'static) -> impl IntoElement {
+/// The title row's buttons, after the traffic lights: the sidebar's
+/// toggle (where there is a sidebar) and back / forward.
+fn title_controls(sidebar: impl Fn() -> bool + Copy + 'static) -> impl IntoElement {
+    let nav = |which: Icon, label: String, enabled: fn() -> bool, press: fn()| {
+        // A press on a button is the button's, not the window's.
+        view().window_drag(false).child(
+            icon_button(which, label, Variant::Ghost, Size::Sm, press)
+                .disabled(move || !enabled())
+                .opacity(move || if enabled() { 1.0_f32 } else { 0.4 }),
+        )
+    };
     view()
+        .absolute()
+        .top(px(0.0))
+        // Past the traffic lights where the system draws them.
+        .left(move || px(title_bar().left.0.max(4.0) + 8.0))
+        .h(px(TITLE_ROW))
+        .pt_safe_area()
         .flex_row()
         .items_center()
-        .gap_3()
-        .px(px(18.0))
-        .h(px(64.0))
-        .window_drag(true)
-        .child(
-            view()
-                .size(px(30.0))
-                .rounded(px(9.0))
-                .items_center()
-                .justify_center()
-                .bg_linear_to_br()
-                .gradient_from(move || tokens::brand_from())
-                .gradient_via(move || tokens::brand_via())
-                .gradient_to(move || tokens::brand_to())
-                .shadow_md()
-                .shadow_color(tokens::glow().opacity(0.4))
-                .child(icon(Icon::Bolt, 16.0).text_color(move || tokens::brand_foreground())),
-        )
-        .child(when(move || !compact(), || {
-            text("Anyamp").text_size(px(18.0)).font_weight(FontWeight::BOLD).letter_spacing(px(-0.3))
+        .gap(px(2.0))
+        .child(when(sidebar, || {
+            view().window_drag(false).mr(px(6.0)).child(
+                icon_button(Icon::Sidebar, t!("nav.toggle_sidebar"), Variant::Ghost, Size::Sm, toggle_sidebar)
+                    .selected(move || !sidebar_compact()),
+            )
         }))
-}
-
-/// The player switch at the bottom of the sidebar.
-fn mode_switch(compact: impl Fn() -> bool + Copy + 'static) -> impl IntoElement {
-    let winamp = move || settings::get(|s| s.player_mode == PlayerMode::Winamp);
-    view()
-        .p_3()
-        .border_t_1()
-        .border_color(move || tokens::border())
-        .child(dynamic(move || {
-            if compact() {
-                icon_button(Icon::Bolt, t!("player.toggle_mode"), Variant::Ghost, Size::Md, toggle_player_mode)
-                    .self_center()
-                    .into_element()
-            } else {
-                untracked(|| {
-                    crate::ui::controls::segmented(
-                        vec![
-                            crate::ui::controls::Segment { value: false, label: Box::new(|| t!("player.modern")), icon: Some(Icon::Sparkles) },
-                            crate::ui::controls::Segment { value: true, label: Box::new(|| "Winamp".to_owned()), icon: Some(Icon::Bolt) },
-                        ],
-                        winamp,
-                        |w: bool| settings::update(|s| s.player_mode = if w { PlayerMode::Winamp } else { PlayerMode::Modern }),
-                    )
-                    .into_element()
-                })
-            }
-        }))
+        .child(nav(Icon::ChevronLeft, t!("nav.back"), can_go_back, go_back))
+        .child(nav(Icon::ChevronRight, t!("nav.forward"), can_go_forward, go_forward))
 }
 
 /// The phone's tab bar.

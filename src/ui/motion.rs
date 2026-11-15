@@ -2,6 +2,7 @@
 //! built from them. Reduced motion lands every motion where it ends.
 
 use nsh_core::{
+    LayoutAnimation, LayoutCurve, LayoutTransition,
     animation::{KeyframeTiming, MotionChannel},
     prelude::*,
 };
@@ -19,6 +20,23 @@ pub const SLOWER: f32 = 500.0;
 /// The gap between rows of a wave, and how many rows wait for it.
 pub const STAGGER: f32 = 40.0;
 pub const STAGGER_ROWS: usize = 12;
+
+/// Animates the next layout change (the sidebar collapsing, say): frames
+/// move to their new places over `duration`, views that appear fade in
+/// once the room for them is mostly there, views that go fade out first.
+/// Reduced motion lands it at once.
+pub fn relayout(duration: f32) {
+    if reduce_motion() {
+        return;
+    }
+    let mut appear = LayoutTransition::new(LayoutCurve::EaseOut, FAST);
+    appear.delay_ms = duration * 0.5;
+    animate_layout(LayoutAnimation {
+        create: Some(appear),
+        update: Some(LayoutTransition::new(LayoutCurve::EaseInEaseOut, duration)),
+        delete: Some(LayoutTransition::new(LayoutCurve::EaseOut, INSTANT)),
+    });
+}
 
 /// The soft settle presses and entrances end on.
 pub fn settle() -> Easing {

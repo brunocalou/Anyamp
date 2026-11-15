@@ -53,6 +53,8 @@ pub struct Settings {
     pub winamp: WinampOptions,
     /// The Video view's effect.
     pub video_effect: crate::pages::video::Effect,
+    /// The sidebar shows its icons alone (on wide windows).
+    pub sidebar_collapsed: bool,
 }
 
 /// What the Winamp visualizer draws.
@@ -122,6 +124,7 @@ impl Default for Settings {
             eq: crate::audio::dsp::Eq::default(),
             winamp: WinampOptions::default(),
             video_effect: Default::default(),
+            sidebar_collapsed: false,
         }
     }
 }

@@ -3,6 +3,12 @@
 //! the device's rate when they differ, and applies the preamp, the
 //! equalizer, balance and volume, keeping the last samples for the
 //! visualizers.
+//!
+//! It also plays live for the DJ deck ([`open_live`]): what the web views
+//! play, as a tap hears it, through the deck's speed, filter, echo and
+//! scratches. That sound arrives as it plays, so the deck works as a DJ's
+//! slip mode: the track goes on underneath a scratch, and letting go
+//! comes back to where it got to.
 
 use std::{
     collections::VecDeque,
@@ -56,6 +62,8 @@ struct Shared {
     seeks: AtomicU64,
     /// How far behind the newest frame a scratch has gone (frames, f64 bits).
     back: AtomicU64,
+    /// It plays what a tap hears as it plays (the DJ deck), not a file.
+    live: bool,
 }
 
 struct Engine {
@@ -72,6 +80,8 @@ impl Drop for Engine {
 }
 
 static ENGINE: Mutex<Option<Engine>> = Mutex::new(None);
+/// The DJ deck's live engine, beside the file engine.
+static LIVE: Mutex<Option<Engine>> = Mutex::new(None);
 static PARAMS: Mutex<Option<dsp::Params>> = Mutex::new(None);
 static DECK: Mutex<Option<dsp::Deck>> = Mutex::new(None);
 /// Seconds the output keeps of what it played, to scratch back into.
@@ -81,17 +91,16 @@ fn with<R>(f: impl FnOnce(&Shared) -> R) -> Option<R> {
     ENGINE.lock().ok()?.as_ref().map(|e| f(&e.shared))
 }
 
-/// Whether this engine plays `src`: a file on this machine.
-pub fn plays(src: &str) -> bool {
-    !src.contains("://") || src.starts_with("file://")
+fn with_live<R>(f: impl FnOnce(&Shared) -> R) -> Option<R> {
+    LIVE.lock().ok()?.as_ref().map(|e| f(&e.shared))
 }
 
-pub fn open(src: &str) {
-    stop();
-    let path = src.strip_prefix("file://").unwrap_or(src).to_owned();
-    let shared = Arc::new(Shared {
+/// A fresh engine's state.
+fn shared(live: bool, params: dsp::Params) -> Arc<Shared> {
+    Arc::new(Shared {
         queue: Mutex::new(VecDeque::new()),
-        playing: AtomicBool::new(true),
+        // Live, it starts once a little is buffered.
+        playing: AtomicBool::new(!live),
         decoded_all: AtomicBool::new(false),
         ended: AtomicBool::new(false),
         stop: AtomicBool::new(false),
@@ -102,14 +111,26 @@ pub fn open(src: &str) {
         kbps: AtomicU32::new(0),
         seek: Mutex::new(None),
         error: Mutex::new(None),
-        params: Mutex::new(PARAMS.lock().ok().and_then(|p| p.clone()).unwrap_or_default()),
+        params: Mutex::new(params),
         params_version: AtomicU64::new(1),
         scope: Mutex::new((vec![0.0; SCOPE], 0)),
         deck: Mutex::new(DECK.lock().ok().and_then(|d| *d).unwrap_or_default()),
         deck_version: AtomicU64::new(1),
         seeks: AtomicU64::new(0),
         back: AtomicU64::new(0),
-    });
+        live,
+    })
+}
+
+/// Whether this engine plays `src`: a file on this machine.
+pub fn plays(src: &str) -> bool {
+    !src.contains("://") || src.starts_with("file://")
+}
+
+pub fn open(src: &str) {
+    stop();
+    let path = src.strip_prefix("file://").unwrap_or(src).to_owned();
+    let shared = shared(false, PARAMS.lock().ok().and_then(|p| p.clone()).unwrap_or_default());
     let decoder = {
         let shared = shared.clone();
         std::thread::Builder::new()
@@ -142,6 +163,84 @@ pub fn stop() {
     }
 }
 
+/// Seconds buffered before the live engine starts, and most it lets build
+/// up behind what plays before it slips forward to it.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const LIVE_LEAD: f32 = 0.04;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const LIVE_SLIP: f32 = 0.25;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const LIVE_MAX_SECONDS: usize = 3;
+
+/// Plays live for the DJ deck what `feed` hands it (interleaved stereo, and
+/// its rate), as it comes. The web views' own volume is already in it, so
+/// it plays at full volume, flat, centered.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn open_live(feed: fn() -> (Vec<f32>, u32)) {
+    stop_live();
+    let params = dsp::Params { volume: 1.0, balance: 0.0, eq: dsp::Eq { enabled: false, ..Default::default() } };
+    let shared = shared(true, params);
+    let feeder = {
+        let shared = shared.clone();
+        std::thread::Builder::new()
+            .name("anyamp-live".into())
+            .spawn(move || {
+                while !shared.stop.load(Ordering::SeqCst) {
+                    let (samples, rate) = feed();
+                    if rate > 0 && shared.rate.load(Ordering::SeqCst) == 0 {
+                        shared.channels.store(2, Ordering::SeqCst);
+                        shared.rate.store(rate, Ordering::SeqCst);
+                    }
+                    if !samples.is_empty() {
+                        let mut queue = shared.queue.lock().unwrap();
+                        queue.extend(samples);
+                        let cap = rate.max(1) as usize * 2 * LIVE_MAX_SECONDS;
+                        if queue.len() > cap {
+                            let extra = (queue.len() - cap) & !1;
+                            queue.drain(..extra);
+                        }
+                        if !shared.playing.load(Ordering::SeqCst) && queue.len() as f32 >= rate as f32 * 2.0 * LIVE_LEAD {
+                            shared.playing.store(true, Ordering::SeqCst);
+                        }
+                    }
+                    std::thread::sleep(Duration::from_millis(3));
+                }
+            })
+            .ok()
+    };
+    let output = {
+        let shared = shared.clone();
+        std::thread::Builder::new()
+            .name("anyamp-live-output".into())
+            .spawn(move || {
+                if let Err(e) = output(&shared) {
+                    *shared.error.lock().unwrap() = Some(e);
+                }
+            })
+            .ok()
+    };
+    *LIVE.lock().unwrap() = Some(Engine { shared, threads: feeder.into_iter().chain(output).collect() });
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn stop_live() {
+    if let Ok(mut engine) = LIVE.lock() {
+        engine.take();
+    }
+}
+
+/// Whether the live engine is open (playing or failed).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn live_open() -> bool {
+    with_live(|_| ()).is_some()
+}
+
+/// Whether the live engine plays (it has not failed).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn live_running() -> bool {
+    with_live(|s| s.error.lock().unwrap().is_none()).unwrap_or(false)
+}
+
 pub fn play() {
     with(|s| s.playing.store(true, Ordering::SeqCst));
 }
@@ -161,10 +260,12 @@ pub fn seek(ms: u64) {
 /// Sets the DJ deck's speed, filter and echo, now and for what opens next.
 pub fn set_deck(deck: dsp::Deck) {
     *DECK.lock().unwrap() = Some(deck);
-    with(|s| {
+    let apply = |s: &Shared| {
         *s.deck.lock().unwrap() = deck;
         s.deck_version.fetch_add(1, Ordering::SeqCst);
-    });
+    };
+    with(apply);
+    with_live(apply);
 }
 
 pub fn set_params(params: dsp::Params) {
@@ -194,14 +295,15 @@ pub fn state() -> Option<State> {
     })
 }
 
-/// The last samples played, oldest first (mono).
+/// The last samples played, oldest first (mono): the file engine's, else
+/// the live one's.
 fn scope_samples() -> Vec<f32> {
-    with(|s| {
+    let read = |s: &Shared| -> Vec<f32> {
         let scope = s.scope.lock().unwrap();
         let (buf, at) = &*scope;
         buf[*at..].iter().chain(&buf[..*at]).copied().collect()
-    })
-    .unwrap_or_else(|| vec![0.0; SCOPE])
+    };
+    with(read).or_else(|| with_live(read)).unwrap_or_else(|| vec![0.0; SCOPE])
 }
 
 pub fn spectrum(bars: usize) -> Vec<f32> {
@@ -340,6 +442,7 @@ fn output(shared: &Arc<Shared>) -> Result<(), String> {
     let format = config.sample_format();
     let config: cpal::StreamConfig = config.into();
     let mut dsp = Dsp::new(out_rate as f32, file_rate as f32, file_rate as usize * HISTORY_SECONDS);
+    dsp.live = shared.live;
     let callback_shared = shared.clone();
     let on_error = |e| log::error!("audio output: {e}");
     let stream = match format {
@@ -392,6 +495,9 @@ struct Dsp {
     history_cap: usize,
     back: f64,
     seeks: u64,
+    /// The source's rate, and whether it plays live (a tap's sound).
+    in_rate: f32,
+    live: bool,
 }
 
 impl Dsp {
@@ -418,6 +524,8 @@ impl Dsp {
             history_cap,
             back: 0.0,
             seeks: 0,
+            in_rate: file_rate,
+            live: false,
         }
     }
 
@@ -460,11 +568,37 @@ impl Dsp {
         self.right = r * v;
     }
 
+    /// Live, once the deck plays at speed again on what is newest: too
+    /// much built up behind what the web views play (a scratch, a slow-down,
+    /// the clocks drifting) is skipped, cross-faded, so it plays where the
+    /// track got to.
+    fn slip(&mut self, queue: &mut VecDeque<f32>) {
+        if !self.live || self.back > 0.0 || (self.speed - 1.0).abs() > 0.15 {
+            return;
+        }
+        let frames = queue.len() / 2;
+        if (frames as f32) < self.in_rate * LIVE_SLIP {
+            return;
+        }
+        let keep = (self.in_rate * LIVE_LEAD * 1.5) as usize;
+        let skip = frames - keep;
+        let fade = keep.min(256);
+        for i in 0..fade {
+            let t = i as f32 / fade as f32;
+            for c in 0..2 {
+                let (old, new) = (queue[i * 2 + c], queue[(skip + i) * 2 + c]);
+                queue[(skip + i) * 2 + c] = old * (1.0 - t) + new * t;
+            }
+        }
+        queue.drain(..skip * 2);
+    }
+
     fn fill<T: Copy>(&mut self, shared: &Shared, out: &mut [T], channels: usize, convert: impl Fn(f32) -> T) {
         self.retune(shared);
         self.retune_deck(shared);
         let playing = shared.playing.load(Ordering::SeqCst);
         let mut queue = shared.queue.lock().unwrap();
+        self.slip(&mut queue);
         let mut scope = shared.scope.lock().unwrap();
         let mut taken = 0_u64;
         for frame in out.chunks_mut(channels) {
@@ -554,6 +688,27 @@ impl Dsp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Live, what built up behind the newest sound is skipped (cross-faded)
+    /// once the deck plays at speed on it; a scratch behind it keeps it.
+    #[test]
+    fn live_slips_forward_to_what_plays() {
+        let mut dsp = Dsp::new(48_000.0, 48_000.0, 48_000);
+        dsp.live = true;
+        let mut queue: VecDeque<f32> = (0..48_000 * 2).map(|i| (i / 2) as f32).collect();
+        dsp.back = 10.0;
+        dsp.slip(&mut queue);
+        assert_eq!(queue.len(), 48_000 * 2, "not while scratching");
+        dsp.back = 0.0;
+        dsp.slip(&mut queue);
+        let keep = (48_000.0 * LIVE_LEAD * 1.5) as usize;
+        assert_eq!(queue.len(), keep * 2);
+        assert_eq!(*queue.back().unwrap(), 47_999.0, "the newest stays");
+        let mut file = Dsp::new(48_000.0, 48_000.0, 48_000);
+        let mut queue: VecDeque<f32> = vec![0.0; 48_000 * 2].into();
+        file.slip(&mut queue);
+        assert_eq!(queue.len(), 48_000 * 2, "a file never slips");
+    }
 
     /// Decodes and plays a file on this machine's output device (quietly),
     /// and checks position, length, format and analysis. Plays sound, so it
