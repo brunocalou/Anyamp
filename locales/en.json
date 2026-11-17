@@ -218,6 +218,7 @@
     "playback_note": "Sign in with your Spotify account: Spotify's own web player runs hidden in Anyamp and plays the music. Playback needs Premium.",
     "premium": "Spotify Premium is needed to control playback.",
     "tagline": "Search Spotify, play your liked songs.",
+    "not_started": "Spotify did not start the track. Try again.",
     "no_web_player": "Spotify's player is still starting. Try again in a few seconds.",
     "playback_note_web": "Spotify plays through Spotify Connect on one of your devices (the Spotify app on this computer, a phone, a speaker), and needs Premium. Anyamp's controls drive it."
   },

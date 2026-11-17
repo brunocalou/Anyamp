@@ -394,11 +394,16 @@ const BOOT: &str = r#"
       }
       return n;
     },
-    async play(id) {
+    // Plays track `id` (titled `title`): true once it plays, false when the
+    // page has no player yet, 'stale' when the press did not start it (the
+    // page kept showing the last track's page: its button then plays that
+    // one again, or nothing), for the caller to load the page afresh.
+    async play(id, title) {
       if (!st.settled) { try { await this.settle(); } catch (e) {} }
       st.expect = id;
       st.actual = null;
       st.moved = false;
+      const start = playingNow();
       go('/track/' + id);
       const since = Date.now();
       const b = await until(() => document.querySelector('[data-testid="action-bar-row"] [data-testid="play-button"]') && location.pathname === '/track/' + id ? document.querySelector('[data-testid="action-bar-row"] [data-testid="play-button"]') : null, 15000);
@@ -406,6 +411,15 @@ const BOOT: &str = r#"
       await sleep(400);
       const before = playingNow();
       if (!isPause(label(b))) b.click();
+      // It plays: the page names another track than before the press (or
+      // this one, by its title), and its button says pause.
+      const want = String(title || '').trim().toLowerCase();
+      const named = (now) => { const t = String(now || '').split('\u0001')[0].trim().toLowerCase(); return !!want && !!t && (t === want || t.startsWith(want) || want.startsWith(t)); };
+      const started = await until(() => {
+        const now = playingNow(), p = btn('control-button-playpause');
+        return !!now && !!p && isPause(label(p)) && (named(now) || (now !== before && now !== start));
+      }, 8000);
+      if (!started) return 'stale';
       // What plays once it started (a relinked track has its own title):
       // the first track the page names after the press (the same one, when
       // it was already playing).
@@ -595,11 +609,25 @@ async fn web_remote(command: RemoteCommand) -> Result<Option<RemoteState>, Strin
     let script = match command {
         RemoteCommand::Play(track) => {
             let id = track.locator.rsplit(':').next().unwrap_or_default().to_owned();
-            let started = eval(&WEB, &format!("window.__anyamp.play({})", serde_json::to_string(&id).unwrap_or_default())).await?;
-            if started == Value::Bool(false) {
-                return Err(t!("spotify.no_web_player"));
+            let call = format!("window.__anyamp.play({}, {})", json_str(&id), json_str(&track.title));
+            let mut started = eval(&WEB, &call).await?;
+            // The page stopped following its own navigation (it does after
+            // hours open): the track's page loaded afresh, and once more.
+            if started.as_str() == Some("stale") {
+                log::warn!("spotify: the web player did not start {id}; loading its page afresh");
+                let url = format!("https://open.spotify.com/track/{id}");
+                if super::webapp::current_url(&WEB) == url {
+                    super::webapp::reload(&WEB);
+                } else {
+                    super::webapp::navigate(&WEB, url);
+                }
+                started = eval(&WEB, &call).await?;
             }
-            return Ok(None);
+            return match started {
+                Value::Bool(false) => Err(t!("spotify.no_web_player")),
+                Value::String(s) if s == "stale" => Err(t!("spotify.not_started")),
+                _ => Ok(None),
+            };
         }
         RemoteCommand::Pause => "window.__anyamp.toggle(false)".to_owned(),
         RemoteCommand::Resume => "window.__anyamp.toggle(true)".to_owned(),

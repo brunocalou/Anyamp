@@ -218,6 +218,7 @@
     "playback_note": "Entre com sua conta do Spotify: o próprio player web do Spotify roda escondido no Anyamp e toca a música. Tocar exige Premium.",
     "premium": "É preciso ter Spotify Premium para controlar a reprodução.",
     "tagline": "Busque no Spotify, toque suas músicas curtidas.",
+    "not_started": "O Spotify não iniciou a música. Tente de novo.",
     "no_web_player": "O player do Spotify ainda está iniciando. Tente de novo em alguns segundos.",
     "playback_note_web": "O Spotify toca pelo Spotify Connect em um dos seus dispositivos (o app do Spotify neste computador, um celular, uma caixa de som) e exige Premium. Os controles do Anyamp comandam a reprodução."
   },
