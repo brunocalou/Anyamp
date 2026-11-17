@@ -75,6 +75,9 @@ pub fn segmented<T: Clone + PartialEq + 'static>(
         move || values.iter().position(|v| *v == selected()).unwrap_or(0) as f32
     };
     let width = signal(0.0_f32);
+    // The widest option's content: every option is at least that wide (and
+    // all are as wide as each other), so no label is cut in any language.
+    let widest = signal(0.0_f32);
     let slide = animated_value(0.0);
     let placed = stored(false);
     effect(move || {
@@ -116,6 +119,7 @@ pub fn segmented<T: Clone + PartialEq + 'static>(
             let label = option.label;
             nsh_base::button()
                 .flex_1()
+                .min_w(move || px(widest.get() + 24.0))
                 .h(px(28.0))
                 .px_3()
                 .flex_row()
@@ -133,8 +137,20 @@ pub fn segmented<T: Clone + PartialEq + 'static>(
                 })
                 .transition_colors()
                 .duration(motion::BASE)
-                .child(option.icon.map(|i| icon(i, 14.0)))
-                .child(text(move || label()).text_size(px(12.5)).font_weight(FontWeight::MEDIUM).number_of_lines(1))
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(6.0))
+                        .flex_shrink_0()
+                        .on_layout(move |b: &Bounds<Points>| {
+                            if b.size.width.0 > widest.get_untracked() {
+                                widest.set(b.size.width.0);
+                            }
+                        })
+                        .child(option.icon.map(|i| icon(i, 14.0)))
+                        .child(text(move || label()).text_size(px(12.5)).font_weight(FontWeight::MEDIUM).number_of_lines(1)),
+                )
         }))
 }
 

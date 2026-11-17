@@ -325,3 +325,104 @@ fn home_shows_what_played_lately() -> Result<(), String> {
     app.wait_for("Video From YouTube")?;
     Ok(())
 }
+
+#[test]
+fn a_preset_theme_is_picked_and_kept() -> Result<(), String> {
+    let mut app = start();
+    app.press("label:Settings")?;
+    app.wait_for("Black iron and blood red.")?;
+    assert!(app.screen().selected("label:Anyamp")?);
+    app.press("label:Heavy Metal")?;
+    assert!(app.screen().selected("label:Heavy Metal")?);
+    assert!(!app.screen().selected("label:Anyamp")?);
+    Ok(())
+}
+
+#[test]
+fn a_preset_opens_in_the_editor_as_the_users_own() -> Result<(), String> {
+    let mut app = start();
+    app.press("label:Settings")?;
+    app.press("label:Customize Frutiger Aero")?;
+    // The editor shows its colors, now the user's theme in use.
+    app.wait_for("Gradient start")?;
+    app.wait_for("#0284C7")?;
+    app.wait_for("#0EA5E9")?;
+    app.press("text:Themes")?;
+    assert!(!app.screen().selected("label:Frutiger Aero")?);
+    Ok(())
+}
+
+#[test]
+fn surprise_me_makes_a_custom_theme() -> Result<(), String> {
+    let mut app = start();
+    app.press("label:Settings")?;
+    app.press("text:Surprise me")?;
+    app.wait_for("Gradient start")?;
+    app.wait_for("Text and buttons are adjusted to stay readable in light and in dark.")?;
+    Ok(())
+}
+
+#[test]
+fn a_saved_custom_theme_comes_back() -> Result<(), String> {
+    let settings = r##"{"color_theme":"custom","custom_theme":{"accent":"#123456","gradient":["#111111","#222222","#333333"],"surface":"#444444","tint":"rich","corners":"round","glow":true}}"##;
+    let mut app = start_with([("anyamp.settings".to_owned(), settings.to_owned())]);
+    app.press("label:Settings")?;
+    app.wait_for("#123456")?;
+    app.wait_for("#444444")?;
+    Ok(())
+}
+
+#[test]
+fn a_custom_theme_is_saved_edited_and_deleted() -> Result<(), String> {
+    let mut app = start();
+    app.press("label:Settings")?;
+    app.press("label:Customize Frutiger Aero")?;
+    app.wait_for("Save this theme to keep it with the presets.")?;
+    // Saved under a name, it joins the gallery and is the theme in use.
+    app.press("text:Save")?;
+    app.type_text("label:Theme name", "Ocean Drive")?;
+    // The popup's own Save, after the button that opened it.
+    app.press("text:Save >> nth=1")?;
+    app.wait_for("Editing “Ocean Drive”. Save to keep the changes in it.")?;
+    app.press("text:Themes")?;
+    app.wait_for("YOUR THEMES")?;
+    assert!(app.screen().selected("label:Ocean Drive")?);
+    // Its menu opens it in the editor.
+    app.press("label:Options for Ocean Drive")?;
+    app.press("text:Edit")?;
+    app.wait_for("Save changes")?;
+    app.wait_for("Save as new")?;
+    // Deleted after asking (and not when cancelled), it leaves the gallery.
+    app.press("text:Themes")?;
+    app.press("label:Options for Ocean Drive")?;
+    app.press("text:Delete")?;
+    app.wait_for("Delete “Ocean Drive”?")?;
+    app.press("text:Cancel")?;
+    app.wait_for_gone("text:Delete “Ocean Drive”?", std::time::Duration::from_secs(2))?;
+    app.press("label:Options for Ocean Drive")?;
+    app.press("text:Delete")?;
+    app.wait_for("Delete “Ocean Drive”?")?;
+    app.press("text:Delete")?;
+    app.wait_for("Deleted “Ocean Drive”.")?;
+    app.wait_for_gone("text:YOUR THEMES", std::time::Duration::from_secs(2))?;
+    assert_eq!(app.screen().count("label:Ocean Drive")?, 0);
+    Ok(())
+}
+
+#[test]
+fn deleting_a_playlist_asks_in_the_app() -> Result<(), String> {
+    let mut app = start();
+    app.press("label:New playlist")?;
+    app.wait_for("This playlist is empty")?;
+    // Cancelled, it stays.
+    app.press("label:Delete playlist")?;
+    app.wait_for("The playlist goes away. Its tracks stay in your library.")?;
+    app.press("text:Cancel")?;
+    app.wait_for_gone("text:The playlist goes away. Its tracks stay in your library.", std::time::Duration::from_secs(2))?;
+    app.wait_for("This playlist is empty")?;
+    // Confirmed, it goes and the library shows.
+    app.press("label:Delete playlist")?;
+    app.press("text:Delete")?;
+    app.wait_for("Nothing here yet")?;
+    Ok(())
+}

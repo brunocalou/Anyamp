@@ -11,6 +11,12 @@ hierarchy on a lavender-tinted white.
 - **Tokens.** All colors come from `theme.json` (`cssVars`, light and dark) through `src/ui/tokens.rs`. Custom roles:
   `brand-from/via/to`, `brand-foreground`, `glow`, `player`, `hover`, `pressed`, `scrim`, `success`, `warning`, and the
   sources' brand colors `spotify`, `youtube`, `local`. Skin colors in the Winamp player are data, not tokens.
+- **Color themes** (`src/themes.rs`) replace the tokens at run time (`set_tokens`): `theme.json` is the default
+  (Anyamp); every other theme is derived from seeds (accent, gradient, surface tint, corners, glow) for light and dark,
+  with contrast enforced by the derivation. A theme also sets the radii and the `glow` number (the shell's wash).
+  Colors the user picks are data: the theme previews and pickers draw them directly.
+  The visuals (Visualizer, DJ) draw from the theme's brand gradient (`visuals::tint`: its hue and saturation, their own
+  lightness and alpha); only the DJ level meter keeps its green, amber and red.
 - **Radii.** `radius-sm` 8 (controls, rows), `radius` 12 (toasts), `radius-lg` 18 (cards), `radius-xl` 24 (hero, panels).
 - **Type.** System font. Page titles 28/700 (−0.5 tracking), section titles 19/700, body 13–14, meta 12 muted.
 - **The `ui` layer** (`src/ui/`): `button` (Brand, Primary, Secondary, Ghost, Outline, Danger × Sm/Md/Lg; icon and
@@ -70,6 +76,14 @@ marquee, visualizer, spinner) do not start, and press scales are off.
 | Empty states | Appear | Rise 12 pt, `SLOW` |
 | Segmented control | Selection | One background slides to the option, `BASE`, settle |
 | Skins page | Cards | Rise in a wave; hover border to ring; active card border |
+| Settings → Theme | Themes ↔ Custom | One sliding selection, `BASE`; the panel rises 6 pt, `BASE` |
+| Settings → Theme | Saved themes | Join *Your themes* rising in the same wave as the presets; the ⋯ menu grows from 0.96 (as menus); a deleted card leaves at once |
+| Settings → Theme | Save, name popup | Grows from 0.96 and slides 4 pt; closes on Save or Cancel |
+| Settings → Theme | Surface amount slider | Thumb follows the pointer; the app's colors follow live, kept when the drag ends |
+| Settings → Theme | Preset cards | Rise 8 pt in a wave; hover border to ring; press 0.98; active border and ring in primary |
+| Settings → Theme | A theme is picked or edited | The whole app's colors follow at once (no cross-fade: tokens swap); dragging a color updates the app and both previews live, kept when the drag ends |
+| Settings → Theme | Color picker | Grows from 0.96 and slides 4 pt in; leaves faster to 0.98 (as menus); gradient stops scale 1.1 on hover, 0.94 on press |
+| Shell | Theme glow | Wash fades in, `SLOWER`, when a theme with glow is applied |
 | Winamp | Marquee | Scrolls a skin pixel at a time (stepped) when the title does not fit |
 | Winamp | Visualizer | 19 bars in the skin's colors loop at their own paces while playing; fall to rest on pause |
 | Winamp | Time | Digits blink every 500 ms while paused, as Winamp does |

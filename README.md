@@ -1,7 +1,7 @@
 # Anyamp
 
 A music player for local files and any provider through plugins, with playlists, classic and modern Winamp skins,
-system/light/dark themes and English / Brazilian Portuguese. Built in Rust with
+color themes (presets, or your own) in system/light/dark, and English / Brazilian Portuguese. Built in Rust with
 [Native Shell (NSH)](https://github.com/longbridge/nsh): native AppKit on macOS, HTML on the web.
 
 ## Run
@@ -31,8 +31,23 @@ nsh package --target web     # static site in .nsh/out
 | UI layer | `src/ui/`: tokens, motion, icons, buttons, controls, slider, toasts |
 | Pages | `src/pages/`: home, search, library, playlist, sources, skins, settings, modern player bar, Now Playing, Winamp player |
 | i18n | `locales/en.json`, `locales/pt-BR.json` |
-| Theme | `theme.json` (light and dark tokens) |
+| Theme | `theme.json` (light and dark tokens, the default theme); `src/themes.rs` (presets, custom themes, share codes) |
 | Design | `DESIGN.md` (standards, motion inventory) |
+
+## Themes
+
+Settings → Theme picks the app's colors: nine presets (Anyamp, Heavy Metal, Frutiger Aero, Synthwave, Late Night Jazz,
+Vinyl Café, Evergreen, Bubblegum, Studio) or your own. A theme is a few seeds: an accent, the brand gradient's three
+stops, the surface color and how much of it the surfaces take (a slider: 0% is neutral gray, 100% makes the
+background that exact color), the corners (Sharp, Soft, Round) and an optional
+glow behind the top of the pages. `src/themes.rs` grows them into every token of `theme.json` for light and for dark,
+so Appearance still picks between the two, and keeps text and buttons readable (unit-tested over the presets, random themes and
+every hue at every tint). The editor previews both appearances side by side; any preset can be copied into it with its pencil.
+**Save** names the theme and adds it to *Your themes* above the presets; each saved theme's ⋯ menu opens it in the editor
+(*Save changes* writes back to it, *Save as new* makes another) or deletes it (after asking; a theme in use keeps its
+look as your custom theme).
+Share copies the theme as a line of text (`Anyamp theme: #EC4899, #F72585, #7209B7, #4CC9F0, #6D28D9, 55%, soft,
+glow`); Import reads one from the clipboard; Surprise me rolls a random, coherent one.
 
 ## Playlists
 

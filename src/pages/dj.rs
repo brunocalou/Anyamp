@@ -16,7 +16,7 @@ use nsh_core::{
     prelude::*,
 };
 
-use super::visuals::{self, Frame, hue};
+use super::visuals::{self, Frame};
 use crate::{
     audio::dsp,
     deck,
@@ -322,8 +322,8 @@ fn draw(d: &Deck, f: &Frame, g: &Geo, cover: Option<&str>, title: &str) -> Paint
         None => p
             .fill_style(
                 CanvasGradient::linear(pt(-s / 2.0, -s / 2.0), pt(s / 2.0, s / 2.0))
-                    .add_color_stop(Percentage(0.0), hsla(hue(0.0), 0.8, 0.5, 1.0))
-                    .add_color_stop(Percentage(1.0), hsla(hue(0.6), 0.8, 0.55, 1.0)),
+                    .add_color_stop(Percentage(0.0), visuals::tint(0.0, 0.8, 0.5, 1.0))
+                    .add_color_stop(Percentage(1.0), visuals::tint(0.6, 0.8, 0.55, 1.0)),
             )
             .fill_rect(-s / 2.0, -s / 2.0, s, s),
     };
@@ -414,10 +414,10 @@ fn draw(d: &Deck, f: &Frame, g: &Geo, cover: Option<&str>, title: &str) -> Paint
         .fill_style(
             CanvasGradient::conic(Radians(-PI / 4.0), pt(rx, ry))
                 .add_color_stop(Percentage(0.0), hsla(0.0, 0.0, 1.0, 0.0))
-                .add_color_stop(Percentage(0.08), hsla(hue(0.5), 0.3, 0.9, 0.14 + f.beat * 0.08))
+                .add_color_stop(Percentage(0.08), visuals::tint(0.5, 0.3, 0.9, 0.14 + f.beat * 0.08))
                 .add_color_stop(Percentage(0.18), hsla(0.0, 0.0, 1.0, 0.0))
                 .add_color_stop(Percentage(0.5), hsla(0.0, 0.0, 1.0, 0.0))
-                .add_color_stop(Percentage(0.58), hsla(hue(0.1), 0.3, 0.9, 0.12 + f.beat * 0.08))
+                .add_color_stop(Percentage(0.58), visuals::tint(0.1, 0.3, 0.9, 0.12 + f.beat * 0.08))
                 .add_color_stop(Percentage(0.68), hsla(0.0, 0.0, 1.0, 0.0))
                 .add_color_stop(Percentage(1.0), hsla(0.0, 0.0, 1.0, 0.0)),
         )
@@ -431,8 +431,8 @@ fn draw(d: &Deck, f: &Frame, g: &Geo, cover: Option<&str>, title: &str) -> Paint
         None => p
             .fill_style(
                 CanvasGradient::linear(pt(-lr, -lr), pt(lr, lr))
-                    .add_color_stop(Percentage(0.0), hsla(hue(0.0), 0.85, 0.5, 1.0))
-                    .add_color_stop(Percentage(1.0), hsla(hue(0.6), 0.85, 0.55, 1.0)),
+                    .add_color_stop(Percentage(0.0), visuals::tint(0.0, 0.85, 0.5, 1.0))
+                    .add_color_stop(Percentage(1.0), visuals::tint(0.6, 0.85, 0.55, 1.0)),
             )
             .fill_rect(-lr, -lr, lr * 2.0, lr * 2.0),
     };
@@ -451,7 +451,7 @@ fn draw(d: &Deck, f: &Frame, g: &Geo, cover: Option<&str>, title: &str) -> Paint
     // A ring of light on the beat.
     if f.beat > 0.05 {
         p = p
-            .stroke_color(hsla(hue(0.3), 0.95, 0.6, f.beat * 0.45))
+            .stroke_color(visuals::tint(0.3, 0.95, 0.6, f.beat * 0.45))
             .line_width(3.0)
             .begin_path()
             .arc(g.cx, g.cy, pr + 6.0, 0.0, PI * 2.0)
@@ -497,7 +497,7 @@ fn draw(d: &Deck, f: &Frame, g: &Geo, cover: Option<&str>, title: &str) -> Paint
         .begin_path()
         .round_rect(bounds(pt(-dh * 0.02, -dh * 0.028), size(px(dh * 0.07), px(dh * 0.056))), px(3.0))
         .fill()
-        .fill_color(hsla(hue(0.0), 0.85, 0.62, 1.0))
+        .fill_color(visuals::tint(0.0, 0.85, 0.62, 1.0))
         .fill_rect(dh * 0.03, -dh * 0.006, dh * 0.03, dh * 0.012)
         .restore();
     // The level meter: what the sound is doing.
@@ -664,7 +664,7 @@ pub fn page() -> impl IntoElement {
                 .rounded(move || tokens::radius_xl())
                 .overflow_hidden()
                 .bg_linear_to_b()
-                .gradient_from(move || hsla(0.72, 0.25, 0.1, 1.0))
+                .gradient_from(move || visuals::tint(0.0, 0.25, 0.1, 1.0))
                 .gradient_to(move || hsla(0.0, 0.0, 0.03, 1.0))
                 .on_layout(move |b: &Bounds<Points>| stage.set((b.size.width.0, b.size.height.0)))
                 .bind_motion(&motion::entering(motion::grow(0.97, motion::SLOWER, 0.0)))

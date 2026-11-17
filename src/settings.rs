@@ -1,4 +1,4 @@
-//! The user's preferences: appearance, language, which player shows, the
+//! The user's preferences: appearance, color theme, language, which player shows, the
 //! Winamp skin and its scale. Kept in storage and applied by effects of the
 //! root.
 
@@ -55,6 +55,15 @@ pub struct Settings {
     pub video_effect: crate::pages::video::Effect,
     /// The sidebar shows its icons alone (on wide windows).
     pub sidebar_collapsed: bool,
+    /// The color theme: a preset's id, or `custom` ([`crate::themes`]).
+    pub color_theme: String,
+    /// The user's own theme, kept while a preset is in use.
+    pub custom_theme: Option<crate::themes::Palette>,
+    /// The saved theme the user's own was opened from to edit, which Save
+    /// updates.
+    pub custom_origin: Option<String>,
+    /// The themes the user saved, listed with the presets.
+    pub saved_themes: Vec<crate::themes::Saved>,
 }
 
 /// What the Winamp visualizer draws.
@@ -125,6 +134,10 @@ impl Default for Settings {
             winamp: WinampOptions::default(),
             video_effect: Default::default(),
             sidebar_collapsed: false,
+            color_theme: crate::themes::DEFAULT.into(),
+            custom_theme: None,
+            custom_origin: None,
+            saved_themes: Vec::new(),
         }
     }
 }
@@ -153,7 +166,14 @@ pub fn update(f: impl FnOnce(&mut Settings)) {
     store.with_untracked(|s| persist::save(KEY, s));
 }
 
-/// Makes the store and applies appearance and language as they change.
+/// Changes the settings without keeping them yet (a color being dragged);
+/// [`save`] keeps them.
+pub fn update_quietly(f: impl FnOnce(&mut Settings)) {
+    settings().update(f);
+}
+
+/// Makes the store and applies appearance, color theme and language as they
+/// change.
 pub fn init() {
     let store = signal(persist::load::<Settings>(KEY).unwrap_or_default());
     STORE.with(|s| s.set(Some(store)));
@@ -164,6 +184,12 @@ pub fn init() {
             Theme::Light => Appearance::Light,
             Theme::Dark => Appearance::Dark,
         });
+    });
+    let color_theme =
+        computed(move || store.with(|s| (s.color_theme.clone(), s.custom_theme.clone(), s.saved_themes.clone())));
+    effect(move || {
+        let (id, custom, saved) = color_theme.get();
+        crate::themes::apply(&id, custom.as_ref(), &saved);
     });
     let language = computed(move || store.with(|s| s.language.clone()));
     effect(move || {

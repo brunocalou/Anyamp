@@ -14,6 +14,7 @@ pub mod queue;
 pub mod search;
 pub mod settings;
 pub mod skins;
+pub mod themes;
 pub mod sources;
 pub mod tracks;
 pub mod video;

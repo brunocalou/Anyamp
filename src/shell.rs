@@ -335,6 +335,7 @@ fn shell() -> impl IntoElement {
             view()
                 .flex_1()
                 .min_w(px(0.0))
+                .child(glow())
                 // The title row over the page: the window moves by it.
                 .child(view().h(move || px(content_top())).window_drag(true))
                 .child(content())
@@ -346,6 +347,25 @@ fn shell() -> impl IntoElement {
         .child(title_controls(move || width.get() != Width::Phone))
         .child(when(now_playing_open, crate::pages::now_playing::now_playing))
         .child(when(move || mode.get() == PlayerMode::Winamp, crate::pages::winamp::winamp))
+}
+
+/// The theme's glow: a wash of the gradient's first color behind the top
+/// of the pages, when the theme has one.
+fn glow() -> impl IntoElement {
+    when(tokens::glow_on, || {
+        view()
+            .absolute()
+            .top(px(0.0))
+            .left(px(0.0))
+            .right(px(0.0))
+            .h(px(360.0))
+            .pointer_events(PointerEvents::None)
+            .bg_linear_to_b()
+            .gradient_from(move || tokens::brand_from().opacity(0.16))
+            .gradient_via(move || tokens::brand_via().opacity(0.05))
+            .gradient_to(move || tokens::brand_via().opacity(0.0))
+            .bind_motion(&motion::entering(motion::rise(0.0, motion::SLOWER, 0.0)))
+    })
 }
 
 /// Switches between the modern player and the Winamp skin.

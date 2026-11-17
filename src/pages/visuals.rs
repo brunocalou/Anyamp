@@ -261,7 +261,19 @@ pub fn cover_crop(uri: &str, w: f32, h: f32) -> Option<Bounds<ScaledPixels>> {
     Some(bounds(point(ScaledPixels(x), ScaledPixels(y)), size(ScaledPixels(cw), ScaledPixels(ch))))
 }
 
-/// The hue of `t` along the brand's range (violet, magenta, rose), on.
-pub fn hue(t: f32) -> f32 {
-    (0.74 + t * 0.32).fract()
+/// A color of the theme's brand gradient for the visuals: `t` runs along
+/// it (from, via, to) and back, past 1 and below 0, so a `t` that grows
+/// with time sweeps it to and fro. The gradient gives the hue and how
+/// colorful it is (`saturation` scales that: a gray theme draws in grays);
+/// the visual keeps its own `lightness` and `alpha`.
+pub fn tint(t: f32, saturation: f32, lightness: f32, alpha: f32) -> Hsla {
+    let stops = [
+        color(crate::ui::tokens::brand_from()),
+        color(crate::ui::tokens::brand_via()),
+        color(crate::ui::tokens::brand_to()),
+    ];
+    let u = t.rem_euclid(2.0);
+    let u = if u > 1.0 { 2.0 - u } else { u };
+    let along = if u < 0.5 { stops[1].mix(stops[0], u * 2.0) } else { stops[2].mix(stops[1], (u - 0.5) * 2.0) };
+    hsla(along.h, (saturation * (along.s / 0.85).min(1.0)).clamp(0.0, 1.0), lightness, alpha)
 }

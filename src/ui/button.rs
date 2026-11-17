@@ -202,3 +202,30 @@ pub fn toggle_icon_button(
                 .style_with(move |s| if on() { s.opacity(1.0).scale(1.0) } else { s.opacity(0.0).scale(0.2) }),
         )
 }
+
+/// A button's face with no action of its own: the trigger of a popover or
+/// a menu, which opens it on a press.
+pub fn trigger(
+    label: impl IntoReactive<SharedString>,
+    leading: Option<Icon>,
+    variant: Variant,
+    size: Size,
+) -> nsh_base::ButtonElement {
+    shell(variant, size, false)
+        .px(px(size.pad()))
+        .child(leading.map(|i| icon(i, size.icon())))
+        .child(
+            text(label)
+                .text_size(px(if size == Size::Lg { 15.0 } else { 13.0 }))
+                .font_weight(FontWeight::SEMIBOLD)
+                .number_of_lines(1),
+        )
+}
+
+/// An icon button's face with no action of its own (a menu's trigger).
+pub fn icon_trigger(which: Icon, label: impl Into<SharedString>, variant: Variant, size: Size) -> nsh_base::ButtonElement {
+    shell(variant, size, true)
+        .w(px(size.height()))
+        .accessibility_label(label.into())
+        .child(icon(which, size.icon()))
+}

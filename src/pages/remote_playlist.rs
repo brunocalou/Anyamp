@@ -3,7 +3,6 @@
 //! rename or delete it where the source allows, and its tracks, which can
 //! be removed when the user can edit it.
 
-use nsh_base::alert_dialog;
 use nsh_core::prelude::*;
 
 use super::{tracks::{Context, Selection, select_button, track_list}, with_list};
@@ -54,17 +53,12 @@ fn header(plugin: &'static dyn Plugin, pid: Stored<String>, meta: Memo<RemotePla
     let imported = move || library::imported(src, &pid.get());
     let delete = move || {
         let name = meta.with_untracked(|m| m.name.clone());
-        let answer = alert_dialog()
-            .title(t!("playlists.delete_title", name = name))
-            .description(t!("playlists.delete_remote_body", name = plugin.name()))
-            .cancel("cancel", t!("common.cancel"))
-            .destructive("delete", t!("common.delete"))
-            .show();
-        spawn(async move {
-            if answer.await.is_ok_and(|a| a.action.as_deref() == Some("delete")) {
-                remote::delete(src, pid.get());
-            }
-        });
+        crate::ui::dialog::ask_destructive(
+            t!("playlists.delete_title", name = name),
+            t!("playlists.delete_remote_body", name = plugin.name()),
+            t!("common.delete"),
+            move || remote::delete(src, pid.get()),
+        );
     };
     let total_ms = move || tracks.with(|t| t.iter().filter_map(|t| t.duration_ms).sum::<u64>());
     let details = move || {

@@ -7,7 +7,7 @@
 
 use std::{collections::BTreeSet, rc::Rc};
 
-use nsh_base::{alert_dialog, button as base_button, menu, menu_item, menu_separator};
+use nsh_base::{button as base_button, menu, menu_item, menu_separator};
 use nsh_core::prelude::*;
 
 use crate::{
@@ -241,18 +241,15 @@ fn action_bar(tracks: Memo<Vec<Track>>, context: Rc<Context>, selection: Selecti
                     selection.ids.set(BTreeSet::new());
                 }
                 Context::Library => {
-                    let answer = alert_dialog()
-                        .title(crate::ui::counted("select.remove_title", ids.len()))
-                        .description(t!("select.remove_body"))
-                        .cancel("cancel", t!("common.cancel"))
-                        .destructive("remove", t!("tracks.remove_from_library"))
-                        .show();
-                    spawn(async move {
-                        if answer.await.is_ok_and(|a| a.action.as_deref() == Some("remove")) {
+                    crate::ui::dialog::ask_destructive(
+                        crate::ui::counted("select.remove_title", ids.len()),
+                        t!("select.remove_body"),
+                        t!("tracks.remove_from_library"),
+                        move || {
                             library::remove_tracks(&ids);
                             selection.ids.set(BTreeSet::new());
-                        }
-                    });
+                        },
+                    );
                 }
                 Context::Results | Context::Remote { editable: false, .. } => {
                     let added = library::add_tracks(selection.selected_tracks(tracks));

@@ -13,7 +13,7 @@ use nsh_core::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::visuals::{self, BANDS, Frame, HISTORY, Source, hue};
+use super::visuals::{self, BANDS, Frame, HISTORY, Source};
 use crate::{
     player::{self, Status},
     settings,
@@ -52,8 +52,8 @@ fn draw(effect: Effect, f: &Frame, w: f32, h: f32, cover: Option<&str>) -> Paint
     let short = w.min(h);
     // A glow that swells on the beat, under every effect.
     let glow = CanvasGradient::radial(pt(w / 2.0, h * 0.6), px(0.0), pt(w / 2.0, h * 0.6), px(w.max(h) * 0.7))
-        .add_color_stop(Percentage(0.0), hsla(hue(f.time * 0.02), 0.9, 0.45, 0.10 + f.beat * 0.22 + f.bass * 0.1))
-        .add_color_stop(Percentage(1.0), hsla(hue(f.time * 0.02), 0.9, 0.3, 0.0));
+        .add_color_stop(Percentage(0.0), visuals::tint(f.time * 0.02, 0.9, 0.45, 0.10 + f.beat * 0.22 + f.bass * 0.1))
+        .add_color_stop(Percentage(1.0), visuals::tint(f.time * 0.02, 0.9, 0.3, 0.0));
     p = p.fill_style(glow).fill_rect(0.0, 0.0, w, h);
     match effect {
         Effect::Bars => {
@@ -62,14 +62,14 @@ fn draw(effect: Effect, f: &Frame, w: f32, h: f32, cover: Option<&str>) -> Paint
             let bw = ((w - gap * (n + 1.0)) / n).max(1.0);
             let horizon = h * 0.66;
             let tall = horizon * 0.9;
-            p = p.save().shadow(hsla(hue(0.4), 0.9, 0.6, 0.55 + f.beat * 0.4), px(14.0 + f.beat * 16.0), pt(0.0, 0.0));
+            p = p.save().shadow(visuals::tint(0.4, 0.9, 0.6, 0.55 + f.beat * 0.4), px(14.0 + f.beat * 16.0), pt(0.0, 0.0));
             for (i, l) in f.levels.iter().enumerate() {
                 let x = gap + i as f32 * (bw + gap);
                 let bh = (l * tall).max(2.0);
                 let t = i as f32 / n;
                 let fill = CanvasGradient::linear(pt(x, horizon), pt(x, horizon - tall))
-                    .add_color_stop(Percentage(0.0), hsla(hue(t), 0.9, 0.42, 1.0))
-                    .add_color_stop(Percentage(1.0), hsla(hue(t + 0.08), 0.95, 0.72, 1.0));
+                    .add_color_stop(Percentage(0.0), visuals::tint(t, 0.9, 0.42, 1.0))
+                    .add_color_stop(Percentage(1.0), visuals::tint(t + 0.08, 0.95, 0.72, 1.0));
                 p = p.fill_style(fill).begin_path().round_rect(bounds(pt(x, horizon - bh), size(px(bw), px(bh))), px(bw.min(4.0) / 2.0)).fill();
             }
             p = p.restore();
@@ -79,8 +79,8 @@ fn draw(effect: Effect, f: &Frame, w: f32, h: f32, cover: Option<&str>) -> Paint
                 // The reflection on the floor, and the peak's cap.
                 let bh = (l * tall).max(2.0);
                 let floor = CanvasGradient::linear(pt(x, horizon + 3.0), pt(x, horizon + 3.0 + bh * 0.45))
-                    .add_color_stop(Percentage(0.0), hsla(hue(t), 0.9, 0.55, 0.28))
-                    .add_color_stop(Percentage(1.0), hsla(hue(t), 0.9, 0.55, 0.0));
+                    .add_color_stop(Percentage(0.0), visuals::tint(t, 0.9, 0.55, 0.28))
+                    .add_color_stop(Percentage(1.0), visuals::tint(t, 0.9, 0.55, 0.0));
                 p = p
                     .fill_style(floor)
                     .fill_rect(x, horizon + 3.0, bw, bh * 0.45)
@@ -99,10 +99,10 @@ fn draw(effect: Effect, f: &Frame, w: f32, h: f32, cover: Option<&str>) -> Paint
                 let alpha = if newest { 1.0 } else { 0.35 / (1.0 + age) };
                 let mut path = p
                     .save()
-                    .stroke_color(hsla(hue(0.2 + f.time * 0.03 + age * 0.04), 0.95, 0.66, alpha))
+                    .stroke_color(visuals::tint(0.2 + f.time * 0.03 + age * 0.04, 0.95, 0.66, alpha))
                     .line_width(if newest { 2.6 + f.beat * 2.0 } else { 1.6 });
                 if newest {
-                    path = path.shadow(hsla(hue(0.25 + f.time * 0.03), 1.0, 0.6, 0.9), px(16.0 + f.beat * 18.0), pt(0.0, 0.0));
+                    path = path.shadow(visuals::tint(0.25 + f.time * 0.03, 1.0, 0.6, 0.9), px(16.0 + f.beat * 18.0), pt(0.0, 0.0));
                 }
                 path = path.begin_path();
                 for (i, s) in wave.iter().enumerate() {
@@ -118,7 +118,7 @@ fn draw(effect: Effect, f: &Frame, w: f32, h: f32, cover: Option<&str>) -> Paint
             let r0 = short * (0.17 + f.bass * 0.03 + f.beat * 0.015);
             // Bars all around, mirrored so the lows meet at the top.
             let spokes = BANDS * 2;
-            p = p.save().line_cap(LineCap::Round).shadow(hsla(hue(0.3), 1.0, 0.6, 0.8), px(10.0 + f.beat * 14.0), pt(0.0, 0.0));
+            p = p.save().line_cap(LineCap::Round).shadow(visuals::tint(0.3, 1.0, 0.6, 0.8), px(10.0 + f.beat * 14.0), pt(0.0, 0.0));
             for i in 0..spokes {
                 let band = if i < BANDS { i } else { spokes - 1 - i };
                 let l = f.levels.get(band).copied().unwrap_or(0.0);
@@ -127,7 +127,7 @@ fn draw(effect: Effect, f: &Frame, w: f32, h: f32, cover: Option<&str>) -> Paint
                 let (s, c) = a.sin_cos();
                 let inner = r0 * 1.08;
                 p = p
-                    .stroke_color(hsla(hue(band as f32 / BANDS as f32), 0.95, 0.62, 0.95))
+                    .stroke_color(visuals::tint(band as f32 / BANDS as f32, 0.95, 0.62, 0.95))
                     .line_width((TAU * inner / spokes as f32 * 0.55).max(2.0))
                     .begin_path()
                     .move_to(cx + c * inner, cy + s * inner)
@@ -142,8 +142,8 @@ fn draw(effect: Effect, f: &Frame, w: f32, h: f32, cover: Option<&str>) -> Paint
                 None => p
                     .fill_style(
                         CanvasGradient::linear(pt(-r0, -r0), pt(r0, r0))
-                            .add_color_stop(Percentage(0.0), hsla(hue(0.0), 0.85, 0.5, 1.0))
-                            .add_color_stop(Percentage(1.0), hsla(hue(0.6), 0.85, 0.55, 1.0)),
+                            .add_color_stop(Percentage(0.0), visuals::tint(0.0, 0.85, 0.5, 1.0))
+                            .add_color_stop(Percentage(1.0), visuals::tint(0.6, 0.85, 0.55, 1.0)),
                     )
                     .fill_rect(-r0, -r0, r0 * 2.0, r0 * 2.0),
             };
@@ -160,7 +160,7 @@ fn draw(effect: Effect, f: &Frame, w: f32, h: f32, cover: Option<&str>) -> Paint
                 let d = r0 + s.distance * short * 0.6;
                 let (sn, cs) = s.angle.sin_cos();
                 p = p
-                    .fill_color(hsla(hue(s.hue), 1.0, 0.65, s.life * 0.9))
+                    .fill_color(visuals::tint(s.hue, 1.0, 0.65, s.life * 0.9))
                     .begin_path()
                     .arc(cx + cs * d, cy + sn * d, 1.0 + s.life * 2.5, 0.0, TAU)
                     .fill();
@@ -176,8 +176,8 @@ fn draw(effect: Effect, f: &Frame, w: f32, h: f32, cover: Option<&str>) -> Paint
                 let y = h / 2.0 + (t * 1.3).sin() * h * 0.22;
                 let r = short * radius * (0.6 + energy * 0.9 + f.beat * 0.15);
                 let cloud = CanvasGradient::radial(pt(x, y), px(0.0), pt(x, y), px(r))
-                    .add_color_stop(Percentage(0.0), hsla(hue(i as f32 * 0.17 + f.time * 0.02), 0.95, 0.6, 0.35 + energy * 0.4))
-                    .add_color_stop(Percentage(1.0), hsla(hue(i as f32 * 0.17 + f.time * 0.02), 0.95, 0.4, 0.0));
+                    .add_color_stop(Percentage(0.0), visuals::tint(i as f32 * 0.17 + f.time * 0.02, 0.95, 0.6, 0.35 + energy * 0.4))
+                    .add_color_stop(Percentage(1.0), visuals::tint(i as f32 * 0.17 + f.time * 0.02, 0.95, 0.4, 0.0));
                 p = p.fill_style(cloud).fill_rect(x - r, y - r, r * 2.0, r * 2.0);
             }
             // Stars that brighten with the highs.
@@ -200,7 +200,7 @@ fn draw(effect: Effect, f: &Frame, w: f32, h: f32, cover: Option<&str>) -> Paint
                     if *l < 0.06 {
                         continue;
                     }
-                    p = p.fill_color(hsla(hue(0.05 + l * 0.7), 0.95, 0.12 + l * 0.55, 0.35 + l * 0.65)).fill_rect(i as f32 * cw, y, cw + 0.5, rh + 0.5);
+                    p = p.fill_color(visuals::tint(0.05 + l * 0.7, 0.95, 0.12 + l * 0.55, 0.35 + l * 0.65)).fill_rect(i as f32 * cw, y, cw + 0.5, rh + 0.5);
                 }
             }
         }

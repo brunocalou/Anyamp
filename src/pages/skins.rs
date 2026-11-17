@@ -1,7 +1,7 @@
 //! Skins: install Winamp skins from files (or by dropping them on the
 //! window), choose one, delete one, and pick which player shows.
 
-use nsh_base::{alert_dialog, button as base_button};
+use nsh_base::button as base_button;
 use nsh_core::prelude::*;
 
 use super::scrolling;
@@ -12,24 +12,20 @@ use crate::{
         button::{Size, Variant, button, icon_button},
         controls::{Segment, badge, card, empty_state, page_header, segmented, spinner},
         icons::{Icon, icon},
-        motion, toast, tokens,
+        dialog, motion, toast, tokens,
     },
 };
 
 fn confirm_delete(id: String, name: String) {
-    let answer = alert_dialog()
-        .title(t!("skins.delete_title", name = name))
-        .description(t!("skins.delete_body"))
-        .cancel("cancel", t!("common.cancel"))
-        .destructive("delete", t!("common.delete"))
-        .show();
-    spawn(async move {
-        if answer.await.is_ok_and(|a| a.action.as_deref() == Some("delete")) {
+    let title = t!("skins.delete_title", name = name.clone());
+    dialog::ask_destructive(title, t!("skins.delete_body"), t!("common.delete"), move || {
+        let (id, name) = (id.clone(), name.clone());
+        spawn(async move {
             match skins::delete(&id).await {
                 Ok(()) => toast::info(t!("skins.deleted", name = name)),
                 Err(e) => toast::error(e),
             }
-        }
+        });
     });
 }
 

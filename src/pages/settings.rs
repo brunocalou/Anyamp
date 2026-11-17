@@ -1,4 +1,5 @@
-//! Settings: appearance, language, the player, and what Anyamp is.
+//! Settings: appearance, the color theme, language, the player, and what
+//! Anyamp is.
 
 use nsh_core::prelude::*;
 
@@ -79,6 +80,7 @@ pub fn page() -> impl IntoElement {
                         ),
                     )),
             )
+            .child(card().p_5().child(super::themes::section()))
             .child(
                 card()
                     .p_5()

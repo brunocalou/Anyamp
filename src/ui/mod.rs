@@ -3,6 +3,7 @@
 
 pub mod button;
 pub mod controls;
+pub mod dialog;
 pub mod icons;
 pub mod motion;
 pub mod root;

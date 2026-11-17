@@ -109,3 +109,8 @@ pub fn radius_lg() -> Points {
 pub fn radius_xl() -> Points {
     px(theme().number("radius-xl").unwrap_or(24.0))
 }
+
+/// Whether the theme washes the top of the pages with its glow.
+pub fn glow_on() -> bool {
+    theme().number("glow").is_some_and(|g| g > 0.5)
+}

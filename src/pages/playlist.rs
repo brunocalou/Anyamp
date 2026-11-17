@@ -1,7 +1,6 @@
 //! A playlist: its name (renamed in place), play and shuffle, its tracks,
 //! and deleting it.
 
-use nsh_base::alert_dialog;
 use nsh_core::prelude::*;
 
 use super::{tracks::{Context, Selection, select_button, track_list}, with_list};
@@ -41,18 +40,15 @@ pub fn page(id: String) -> impl IntoElement {
     let delete_id = id.clone();
     let delete = move || {
         let id = delete_id.clone();
-        let answer = alert_dialog()
-            .title(t!("playlists.delete_title", name = name.get_untracked()))
-            .description(t!("playlists.delete_body"))
-            .cancel("cancel", t!("common.cancel"))
-            .destructive("delete", t!("common.delete"))
-            .show();
-        spawn(async move {
-            if answer.await.is_ok_and(|a| a.action.as_deref() == Some("delete")) {
+        crate::ui::dialog::ask_destructive(
+            t!("playlists.delete_title", name = name.get_untracked()),
+            t!("playlists.delete_body"),
+            t!("common.delete"),
+            move || {
                 shell::go(Route::Library);
                 library::delete_playlist(&id);
-            }
-        });
+            },
+        );
     };
     let header = view()
         .flex_row()

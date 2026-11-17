@@ -4,7 +4,6 @@
 //! (played from it, here or in its own apps). Rows select as every list's
 //! do, to play, queue, add to a playlist or a new one, save or remove.
 
-use nsh_base::alert_dialog;
 use nsh_core::prelude::*;
 
 use super::{tracks::{Context, Selection, select_button, track_list}, with_list};
@@ -62,17 +61,9 @@ pub fn page() -> impl IntoElement {
         if history::syncing() { format!("{n} · {}", t!("history.syncing")) } else { n }
     };
     let clear = move || {
-        let answer = alert_dialog()
-            .title(t!("history.clear_title"))
-            .description(t!("history.clear_body"))
-            .cancel("cancel", t!("common.cancel"))
-            .destructive("clear", t!("history.clear"))
-            .show();
-        spawn(async move {
-            if answer.await.is_ok_and(|a| a.action.as_deref() == Some("clear")) {
-                selection.leave();
-                history::clear();
-            }
+        crate::ui::dialog::ask_destructive(t!("history.clear_title"), t!("history.clear_body"), t!("history.clear"), move || {
+            selection.leave();
+            history::clear();
         });
     };
     let header = view()

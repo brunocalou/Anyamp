@@ -21,6 +21,7 @@ mod secrets;
 mod settings;
 mod shell;
 mod skins;
+mod themes;
 mod ui;
 // The engine keeps the whole of what skins read (some fields only scripts use).
 #[allow(dead_code)]
@@ -59,5 +60,6 @@ pub fn App() -> impl IntoElement {
         .child(shell::localized())
         .child(player::host())
         .child(plugins::webapp::host())
+        .child(ui::dialog::host())
         .child(ui::toast::host())
 }
