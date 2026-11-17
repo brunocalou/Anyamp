@@ -23,6 +23,7 @@ nsh package --target web     # static site in .nsh/out
 | OAuth | `src/plugins/oauth.rs`: PKCE; loopback redirect `http://127.0.0.1:43821/callback` on desktop, the app's page on the web |
 | Player | `src/player/`: queue, shuffle/repeat, one session per track on the plugin's engine (audio player, embedded web player, remote device) |
 | Library & playlists | `src/library.rs`, persisted in NSH storage |
+| Recently played | `src/history.rs` (plays, the sources' histories merged), `pages/history.rs` |
 | Source playlists | `src/remote.rs` (read, cached, imported, edited), `pages/playlists.rs`, `pages/remote_playlist.rs`; each plugin says what it can do (`PlaylistCaps`) |
 | Lyrics | `src/lyrics.rs`: LRCLIB, timed lines in Now Playing's Lyrics tab |
 | Winamp skins | `src/skins/`: `.wsz` parsing, sprites, install/activate/delete; files copied to `<app data>/Skins/` (web: IndexedDB) |
@@ -41,6 +42,19 @@ source's playlist plays, shuffles, imports into Anyamp (a playlist that can then
 importing again adds what it lacks), and is saved or removed at the source. Where the source allows it, the user
 adds and removes its tracks (any track's ⋯ menu lists the user's editable playlists at that track's source), and
 makes, renames and deletes playlists (YouTube). A new source joins by implementing `Plugin`'s playlist methods.
+
+## Recently played
+
+**Recently played** (⌘Y) lists every play, newest first: what Anyamp played (recorded once it starts playing),
+and what Spotify and YouTube remember the user played there, in Anyamp or in their own apps (`src/history.rs`).
+A play Anyamp made that the source also reports is matched to Anyamp's record (same track, or same title and artist,
+at about the same time), so it shows once. Spotify's recently played gives the last 50 tracks with their times;
+YouTube's watch history (signed in, on the desktops) gives the day only, so those plays show the day and sit under the
+newer ones of that day. The sources are read when the page opens (at most every two minutes) and with *Refresh*.
+Filters split the timeline: *Anyamp* is what played here; a source is what played from it, here or there. Rows
+select as in every list, to play, queue, add to a playlist or a new one, save to the library or remove. A removed
+play the source also remembers stays hidden, so the next read does not bring it back. A source joins by implementing
+`Plugin::recently_played`.
 
 ## Lyrics
 
@@ -79,7 +93,8 @@ Refresh the lists with
 
 Debug builds can check the hidden web apps from the command line:
 `ANYAMP_PROBE="spotify:daft punk,youtube:daft punk,youtube-play:<video id>" RUST_LOG=info nsh run` logs the search
-results and the playback state.
+results and the playback state; `recent:spotify` (or `youtube`) logs what the source reports as recently played, and
+`eval:spotify` runs the script in `ANYAMP_EVAL` in that page and logs the answer.
 
 ## Winamp skins
 

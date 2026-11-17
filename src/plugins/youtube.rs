@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use super::{AuthKind, ConfigField, Engine, LocalFuture, PlaylistCaps, Plugin, RemoteCommand, RemoteState, http, webapp};
 use crate::{
-    model::{RemotePlaylist, Shelf, Track},
+    model::{RecentPlay, RemotePlaylist, Shelf, Track},
     ui::icons::Icon,
 };
 
@@ -166,6 +166,35 @@ const BOOT: &str = r#"
   window.__anyamp = {
     async search(q) { if (!await ready()) return []; const j = await call('search', { query: q, params: 'EgIQAQ==' }); return walk(j, 'videoRenderer', []).map(item).filter(v => v.id); },
     async liked() { if (!await ready()) return []; return videos(await browseAll('VLLL')); },
+    // The watch history, newest first, by day: [{ day, videos }]. Asked in
+    // English, so the days' headers ("Today", "Monday", "Nov 3") read the
+    // same whatever the account's language. Shorts are left out.
+    async history() {
+      if (!await ready() || cfg('LOGGED_IN') !== true) return [];
+      const context = JSON.parse(JSON.stringify(cfg('INNERTUBE_CONTEXT') || {}));
+      context.client = Object.assign({}, context.client, { hl: 'en' });
+      const headerOf = (s) => {
+        const h = s.header || {};
+        const r = h.itemSectionHeaderRenderer || h.sectionHeaderViewModel || h.pageHeaderRenderer || {};
+        return text(r.title) || (r.headline && r.headline.content) || (r.title && r.title.content) || '';
+      };
+      const out = [];
+      let j = await call('browse', { browseId: 'FEhistory', context });
+      if (j.error) throw new Error(j.error.message);
+      for (let p = 0; p < 4 && j; p++) {
+        for (const s of walk(j, 'itemSectionRenderer', [])) {
+          const list = videos({ contents: s.contents || [] });
+          const day = headerOf(s);
+          if (day || !out.length) out.push({ day, videos: list });
+          else out[out.length - 1].videos.push(...list);
+        }
+        const m = JSON.stringify(j).match(/"continuationCommand":\{"token":"([^"]+)"/);
+        if (!m) break;
+        j = await call('browse', { continuation: m[1], context });
+        if (j.error) break;
+      }
+      return out.filter(d => d.videos.length);
+    },
     // The playlists in the user's library, marked editable when YouTube's
     // "Save to playlist" offers them (the user's own, and Watch later).
     async playlists() {
@@ -311,6 +340,55 @@ fn tracks_of(value: &Value) -> Vec<Track> {
             })
         })
         .collect()
+}
+
+/// The day a history section's header names (in English): `Today`,
+/// `Yesterday`, a weekday of the last week, `Nov 3`, `Nov 3, 2025`.
+fn day_of(title: &str, today: chrono::NaiveDate) -> Option<chrono::NaiveDate> {
+    use chrono::{Datelike, NaiveDate};
+    let title = title.trim();
+    match title.to_lowercase().as_str() {
+        "today" => return Some(today),
+        "yesterday" => return today.pred_opt(),
+        _ => {}
+    }
+    for back in 2..=7 {
+        let day = today - chrono::Duration::days(back);
+        if day.format("%A").to_string().eq_ignore_ascii_case(title) {
+            return Some(day);
+        }
+    }
+    for format in ["%b %d, %Y", "%B %d, %Y"] {
+        if let Ok(day) = NaiveDate::parse_from_str(title, format) {
+            return Some(day);
+        }
+    }
+    for format in ["%b %d %Y", "%B %d %Y"] {
+        if let Ok(day) = NaiveDate::parse_from_str(&format!("{title} {}", today.year()), format) {
+            return if day > today { day.with_year(day.year() - 1) } else { Some(day) };
+        }
+    }
+    None
+}
+
+/// The plays of the page's history (`[{ day, videos }]`), each at the start
+/// of its day (local time); a day not understood is taken as the one before.
+fn history_of(value: &Value) -> Vec<RecentPlay> {
+    use chrono::{Local, TimeZone};
+    let today = Local::now().date_naive();
+    let mut day = today;
+    let mut out = Vec::new();
+    for section in value.as_array().into_iter().flatten() {
+        if let Some(d) = day_of(&http::str_at(section, "/day"), today) {
+            day = d;
+        }
+        let Some(start) = day.and_hms_opt(0, 0, 0).and_then(|t| Local.from_local_datetime(&t).earliest()) else { continue };
+        let at_ms = start.timestamp_millis().max(0) as u64;
+        for track in tracks_of(section.get("videos").unwrap_or(&Value::Null)) {
+            out.push(RecentPlay { track, at_ms, day_only: true });
+        }
+    }
+    out
 }
 
 /// `s` as a JavaScript string literal.
@@ -513,6 +591,13 @@ impl Plugin for YouTube {
     }
     /// Playlists through YouTube's own API in its page (the desktops): the
     /// mixes it suggests for anyone, the rest once signed in.
+    /// The watch history (signed in, on the desktops), by day.
+    fn recently_played(&self) -> Option<LocalFuture<Result<Vec<RecentPlay>, String>>> {
+        if !webapp::available() || !untracked(|| super::status("youtube").signed_in) {
+            return None;
+        }
+        Some(Box::pin(async move { Ok(history_of(&webapp::eval(&WEB, "window.__anyamp.history()").await?)) }))
+    }
     fn playlist_caps(&self) -> PlaylistCaps {
         if !webapp::available() {
             return PlaylistCaps::default();
@@ -649,6 +734,20 @@ mod tests {
         assert_eq!(clock("3:20"), Some(200_000));
         assert_eq!(clock("1:02:03"), Some(3_723_000));
         assert_eq!(clock(""), None);
+    }
+
+    #[test]
+    fn reads_history_days() {
+        use chrono::NaiveDate;
+        let today = NaiveDate::from_ymd_opt(2026, 11, 15).unwrap(); // a Sunday
+        let d = |m, d| NaiveDate::from_ymd_opt(2026, m, d);
+        assert_eq!(day_of("Today", today), d(11, 15));
+        assert_eq!(day_of("Yesterday", today), d(11, 14));
+        assert_eq!(day_of("Wednesday", today), d(11, 11));
+        assert_eq!(day_of("Nov 3", today), d(11, 3));
+        assert_eq!(day_of("Dec 30", today), NaiveDate::from_ymd_opt(2025, 12, 30));
+        assert_eq!(day_of("Mar 2, 2024", today), NaiveDate::from_ymd_opt(2024, 3, 2));
+        assert_eq!(day_of("This week", today), None);
     }
 
     #[test]

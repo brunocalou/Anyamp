@@ -37,12 +37,15 @@ pub enum Context {
     /// A playlist at a source ([`crate::remote`]): its entries can be
     /// removed when the user can edit it there.
     Remote { source: &'static str, id: String, editable: bool },
+    /// Recently played ([`crate::history`]): each row a play
+    /// ([`crate::history::row`]), newest first.
+    History,
 }
 
 impl Context {
     /// Whether its order is the user's (and rows can be dragged).
     fn reorders(&self) -> bool {
-        !matches!(self, Context::Results | Context::Remote { .. })
+        !matches!(self, Context::Results | Context::Remote { .. } | Context::History)
     }
 
     /// Puts the list's tracks in a new order.
@@ -51,7 +54,7 @@ impl Context {
             Context::Library => library::reorder_tracks(new_order),
             Context::Playlist(id) => library::reorder_playlist(id, new_order),
             Context::Queue => player::reorder_queue(new_order),
-            Context::Results | Context::Remote { .. } => {}
+            Context::Results | Context::Remote { .. } | Context::History => {}
         }
     }
 }
@@ -263,11 +266,17 @@ fn action_bar(tracks: Memo<Vec<Track>>, context: Rc<Context>, selection: Selecti
                     player::remove_many(&player::entry_indices(&ids));
                     selection.ids.set(BTreeSet::new());
                 }
+                Context::History => {
+                    crate::history::remove(&ids);
+                    selection.ids.set(BTreeSet::new());
+                }
             }
         }
     };
     let reorders = context.reorders();
     let results = matches!(*context, Context::Results | Context::Remote { editable: false, .. });
+    // Plays may be of tracks not in the library: they can be saved too.
+    let saves = matches!(*context, Context::History);
     view()
         .flex_row()
         .flex_wrap()
@@ -312,6 +321,14 @@ fn action_bar(tracks: Memo<Vec<Track>>, context: Rc<Context>, selection: Selecti
             icon_button(Icon::ChevronDown, t!("tracks.move_down"), Variant::Ghost, Size::Sm, move || down(1))
                 .disabled(none)
                 .into_element()
+        }))
+        .child(saves.then(|| {
+            button(t!("tracks.save_to_library"), Some(Icon::Heart), Variant::Ghost, Size::Sm, move || {
+                let added = library::add_tracks(selection.selected_tracks(tracks));
+                toast::success(crate::ui::counted("select.saved", added));
+            })
+            .disabled(none)
+            .into_element()
         }))
         .child(button(
             if results { t!("tracks.save_to_library") } else { t!("select.remove") },
@@ -410,16 +427,22 @@ fn row(tracks: Memo<Vec<Track>>, at: Position, context: Rc<Context>, wide: Memo<
     let id = move || track.with(|t| t.as_ref().map(|t| t.id.clone()).unwrap_or_default());
     let field = move |f: fn(&Track) -> String| move || track.with(|t| t.as_ref().map(f).unwrap_or_default());
     let in_queue = matches!(*context, Context::Queue);
+    let in_history = matches!(*context, Context::History);
     let current = move || {
         if in_queue {
             return player::index() == Some(at.index());
+        }
+        // A track played many times: only its newest play is the one playing.
+        if in_history {
+            let id = id();
+            return at.index() == 0 && player::current().is_some_and(|c| id.split(player::ENTRY_MARK).next() == Some(c.id.as_str()));
         }
         let id = id();
         !id.is_empty() && player::current().map(|c| c.id) == Some(id)
     };
     let selecting = move || selection.active.get();
     let selected = move || selecting() && selection.ids.with(|ids| ids.contains(&id()));
-    let in_results = matches!(*context, Context::Results);
+    let in_results = matches!(*context, Context::Results | Context::History);
     let play = move || {
         if in_queue {
             return player::play_at(untracked(|| at.index()));
@@ -428,7 +451,7 @@ fn row(tracks: Memo<Vec<Track>>, at: Position, context: Rc<Context>, wide: Memo<
         // queue holds what the user chose, not every result.
         if in_results {
             if let Some(t) = track.get_untracked() {
-                player::play_now(t);
+                player::play_now(player::entry_track(t));
             }
             return;
         }
@@ -585,6 +608,19 @@ fn row(tracks: Memo<Vec<Track>>, at: Position, context: Rc<Context>, wide: Memo<
             .text_size(px(12.5))
             .number_of_lines(1)
             .text_color(move || tokens::muted_foreground())
+    }))
+    .child(in_history.then(|| {
+        text(move || {
+            let id = id();
+            crate::history::play_of(&id).map(|p| crate::history::when(&p)).unwrap_or_default()
+        })
+        .w(px(116.0))
+        .text_right()
+        .text_size(px(12.5))
+        .number_of_lines(1)
+        .tabular_nums()
+        .text_color(move || tokens::muted_foreground())
+        .into_element()
     }))
     .child(source_badge(move || track.with(|t| t.as_ref().map(|t| t.source.clone()).unwrap_or_default())))
     .child(
@@ -765,6 +801,20 @@ fn more_menu(entry: Memo<Option<Track>>, context: Rc<Context>) -> impl IntoEleme
                 .child(menu_row(t!("tracks.remove_from_playlist"), Icon::Trash, move || {
                     if let Some(t) = track.get_untracked() {
                         crate::remote::remove_tracks(source, id.clone(), vec![t]);
+                    }
+                }))
+                .into_element(),
+            Context::History => view()
+                .child(menu_row(t!("tracks.save_to_library"), Icon::Heart, move || {
+                    if let Some(t) = track.get_untracked()
+                        && library::add_tracks(vec![t]) > 0
+                    {
+                        crate::ui::toast::success(t!("tracks.saved"));
+                    }
+                }))
+                .child(menu_row(t!("history.remove"), Icon::Trash, move || {
+                    if let Some(t) = entry.get_untracked() {
+                        crate::history::remove(&BTreeSet::from([t.id]));
                     }
                 }))
                 .into_element(),

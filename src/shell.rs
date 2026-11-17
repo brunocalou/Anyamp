@@ -28,6 +28,8 @@ pub enum Route {
     Search,
     Library,
     Queue,
+    /// Recently played.
+    History,
     Playlist(String),
     /// Every playlist: Anyamp's and the sources'.
     Playlists,
@@ -317,6 +319,7 @@ fn shell() -> impl IntoElement {
     on_key("mod+shift+w", |_| toggle_player_mode());
     on_key("mod+k", |_| go(Route::Search));
     on_key("mod+,", |_| go(Route::Settings));
+    on_key("mod+y", |_| go(Route::History));
     on_key("mod+[", |_| go_back());
     on_key("mod+]", |_| go_forward());
     on_key("mod+alt+s", |_| toggle_sidebar());
@@ -370,6 +373,7 @@ fn content() -> impl IntoElement {
                     Route::Search => pages::search::page().into_element(),
                     Route::Library => pages::library::page().into_element(),
                     Route::Queue => pages::queue::page().into_element(),
+                    Route::History => pages::history::page().into_element(),
                     Route::Playlist(id) => pages::playlist::page(id).into_element(),
                     Route::Playlists => pages::playlists::page().into_element(),
                     Route::RemotePlaylist(source, id) => pages::remote_playlist::page(source, id).into_element(),
@@ -459,6 +463,7 @@ fn sidebar(compact: impl Fn() -> bool + Copy + 'static) -> impl IntoElement {
                     .child(nav_item(Icon::Search, || t!("nav.search"), Route::Search, compact))
                     .child(nav_item(Icon::Library, || t!("nav.library"), Route::Library, compact))
                     .child(nav_item(Icon::Collection, || t!("nav.playlists"), Route::Playlists, compact))
+                    .child(nav_item(Icon::History, || t!("nav.history"), Route::History, compact))
                     .child(nav_item(Icon::Queue, || t!("nav.queue"), Route::Queue, compact))
                     .child(nav_item(Icon::Waves, || t!("nav.video"), Route::Video, compact))
                     .child(nav_item(Icon::Disc, || t!("nav.dj"), Route::Dj, compact))

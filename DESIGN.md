@@ -60,6 +60,10 @@ marquee, visualizer, spinner) do not start, and press scales are off.
 | Now Playing | Queue ↔ Lyrics tab | One sliding selection, `BASE`; the panel's content swaps without motion |
 | Now Playing | Lyrics follow the song | The sung line's color and opacity fade `BASE` (past lines 0.45, coming 0.7); the list scrolls to center it (animated; instant with reduced motion) |
 | Playlists | Page, source tabs | Header rises 8 pt `SLOW`; one sliding selection for the source; tiles rise in a wave (as Home's) |
+| Recently played | Page, filters | Header rises 8 pt `SLOW`; one sliding selection for the filter (All, Anyamp, a source); the list's first rows rise in a wave |
+| Recently played | Sources read | The subtitle says so; Refresh dims (disabled) until they answer; new plays take their place in the list without motion |
+| Recently played | Select | As every list: checkboxes slide in 8 pt `FAST`, the action bar drops in 6 pt `BASE`; removed plays leave at once |
+| Home | Recently played row | Appears once something has played; tiles rise in a wave (as Recently added) |
 | Source playlist | Opens | Header rises 8 pt `SLOW`; a spinner holds the list's place until the tracks arrive; entries removed leave at once (put back if the source refuses) |
 | Video window (YouTube) | Appears | Grows from 0.9, `SLOW`; close button fades in on hover |
 | Toasts | Arrive / leave | Grow from 0.94 and fade, `SLOW`; dismiss on timer |

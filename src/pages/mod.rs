@@ -1,6 +1,7 @@
 //! The app's pages and players, composed from `ui`.
 
 pub mod dj;
+pub mod history;
 pub mod home;
 pub mod library;
 pub mod modern;

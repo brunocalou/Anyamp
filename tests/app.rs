@@ -30,10 +30,14 @@ fn translations() -> String {
 }
 
 fn start() -> Headless {
+    start_with([])
+}
+
+fn start_with(storage: impl IntoIterator<Item = (String, String)>) -> Headless {
     let root = Root::of::<nsh_app_anyamp::App>().translations_json(&translations());
     let mut app = Headless::start(EngineConfig {
         viewport: Size::new(Points(1280.0), Points(820.0)),
-        storage: Some(MemoryStorage::new([])),
+        storage: Some(MemoryStorage::new(storage)),
         ..EngineConfig::new(root)
     })
     .unwrap();
@@ -235,5 +239,89 @@ fn a_search_result_plays_without_filling_the_queue() -> Result<(), String> {
     app.press("label:Charlie")?;
     app.press("label:Queue")?;
     app.wait_for("1 track")?;
+    Ok(())
+}
+
+/// A history of three plays: a Spotify track and a local file played in
+/// Anyamp, a YouTube video played on YouTube itself.
+fn history() -> (String, String) {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    let play = |key: &str, source: &str, id: &str, title: &str, ago_min: u64, in_app: bool| {
+        serde_json::json!({
+            "key": key,
+            "track": { "id": format!("{source}:{id}"), "source": source, "title": title, "artist": "Someone", "locator": id },
+            "at_ms": now - ago_min * 60_000,
+            "in_app": in_app,
+            "source_ms": if in_app { serde_json::Value::Null } else { serde_json::json!(now - ago_min * 60_000) },
+        })
+    };
+    let plays = serde_json::json!([
+        play("k1", "spotify", "a", "Song From Spotify", 5, true),
+        play("k2", "youtube", "b", "Video From YouTube", 30, false),
+        play("k3", "local", "c", "Local Song", 60, true),
+    ]);
+    ("anyamp.history".to_owned(), plays.to_string())
+}
+
+#[test]
+fn recently_played_starts_empty() -> Result<(), String> {
+    let mut app = start();
+    app.press("label:Recently played")?;
+    app.wait_for("Nothing played yet")?;
+    Ok(())
+}
+
+#[test]
+fn recently_played_filters_by_where_it_played() -> Result<(), String> {
+    let mut app = start_with([history()]);
+    app.press("label:Recently played")?;
+    app.wait_for("Video From YouTube")?;
+    app.wait_for("Song From Spotify")?;
+    // Anyamp: only what played here.
+    app.press("role:tab >> text:Anyamp")?;
+    app.wait_for_gone("Video From YouTube", std::time::Duration::from_secs(2))?;
+    app.wait_for("Local Song")?;
+    // A source: what played from it, here or in its own apps.
+    app.press("role:tab >> text:YouTube")?;
+    app.wait_for("Video From YouTube")?;
+    app.wait_for_gone("Song From Spotify", std::time::Duration::from_secs(2))?;
+    Ok(())
+}
+
+#[test]
+fn selected_plays_make_a_new_playlist() -> Result<(), String> {
+    let mut app = start_with([history()]);
+    app.press("label:Recently played")?;
+    app.wait_for("Song From Spotify")?;
+    app.press("text:Select")?;
+    app.press("label:Select all")?;
+    app.wait_for("3 selected")?;
+    app.press("label:Add to playlist")?;
+    app.press("text:New playlist")?;
+    app.wait_for("PLAYLIST")?;
+    app.wait_for("Local Song")?;
+    app.wait_for("Video From YouTube")?;
+    Ok(())
+}
+
+#[test]
+fn a_removed_play_leaves_the_history() -> Result<(), String> {
+    let mut app = start_with([history()]);
+    app.press("label:Recently played")?;
+    app.wait_for("Local Song")?;
+    app.press("text:Select")?;
+    app.press("label:Someone — Local Song")?;
+    app.wait_for("1 selected")?;
+    app.press("role:button >> text:Remove")?;
+    app.wait_for_gone("Local Song", std::time::Duration::from_secs(2))?;
+    app.wait_for("2 plays")?;
+    Ok(())
+}
+
+#[test]
+fn home_shows_what_played_lately() -> Result<(), String> {
+    let mut app = start_with([history()]);
+    app.wait_for("Song From Spotify")?;
+    app.wait_for("Video From YouTube")?;
     Ok(())
 }

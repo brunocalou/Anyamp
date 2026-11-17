@@ -1,5 +1,5 @@
-//! Home: a greeting, what was added lately, the playlists, and the sources
-//! to connect.
+//! Home: a greeting, what was played and added lately, the playlists, and
+//! the sources to connect.
 
 use nsh_base::button as base_button;
 use nsh_core::prelude::*;
@@ -141,6 +141,44 @@ fn recent() -> impl IntoElement {
     })
 }
 
+/// The last tracks played (each once), once something has played.
+fn played() -> impl IntoElement {
+    let recent = computed(|| {
+        let mut seen = std::collections::HashSet::new();
+        let mut tracks: Vec<Track> = Vec::new();
+        for p in crate::history::plays() {
+            if seen.insert(p.track.id.clone()) {
+                tracks.push(p.track);
+                if tracks.len() == 12 {
+                    break;
+                }
+            }
+        }
+        tracks
+    });
+    let shown = computed(move || !recent.with(Vec::is_empty));
+    when(move || shown.get(), move || {
+        section(
+            t!("history.recent"),
+            go_to(t!("home.see_all"), Route::History),
+            dynamic(move || {
+                let tracks = recent.get();
+                untracked(move || {
+                    scroll()
+                        .horizontal()
+                        .child(view().flex_row().gap_2().children(tracks.clone().into_iter().enumerate().map(move |(i, t)| {
+                            let all = tracks.clone();
+                            cover_tile(t.title.clone(), t.artist_or_unknown(), t.artwork.clone(), i, Some(Icon::Play), move || {
+                                player::play_list(all.clone(), i)
+                            })
+                        })))
+                        .into_element()
+                })
+            }),
+        )
+    })
+}
+
 fn playlists() -> impl IntoElement {
     dynamic(move || {
         let lists = library::playlists();
@@ -212,6 +250,7 @@ pub fn page() -> impl IntoElement {
     scrolling(
         view()
             .child(hero())
+            .child(played())
             .child(section(t!("home.recent"), go_to(t!("home.see_all"), Route::Library), recent()))
             .child(section(
                 t!("nav.playlists"),

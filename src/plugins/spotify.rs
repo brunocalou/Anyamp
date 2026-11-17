@@ -13,7 +13,7 @@ use super::{
     AuthKind, ConfigField, Engine, LocalFuture, PlaylistCaps, Plugin, RemoteCommand, RemoteState, http, oauth,
 };
 use crate::{
-    model::{RemotePlaylist, Shelf, Track},
+    model::{RecentPlay, RemotePlaylist, Shelf, Track},
     ui::icons::Icon,
 };
 
@@ -285,6 +285,37 @@ const BOOT: &str = r#"
       return d ? d.id : null;
     },
     search(q) { return fromPage('/search/' + encodeURIComponent(q) + '/tracks'); },
+    // What the user played lately: the Web API's recently played (each
+    // track, with its time) when it answers; it is often throttled for the
+    // web player's session, and then Spotify's own list of what was played
+    // (each playlist, album or artist, with the last track played there and
+    // when), the tracks read with the page's own query.
+    async recent() {
+      const r = await this.api('GET', '/me/player/recently-played?limit=50');
+      if (r.status === 200 && r.body && r.body.items) return { api: r.body };
+      let user = null;
+      try { const m = JSON.stringify(await this.gql('profileAttributes', st.seen.profileAttributes || {})).match(/"username":"([^"]+)"/); if (m) user = m[1]; } catch (e) {}
+      if (!user) user = Object.keys(localStorage).map(k => k.split(':')).filter(p => p.length === 2 && p[0] !== 'anonymous' && p[1] === 'queue-view').map(p => p[0])[0] || null;
+      if (!user) throw new Error('Spotify did not say who is signed in');
+      const c = await until(() => st.gql, 20000);
+      if (!c) throw new Error('Spotify is not ready');
+      const headers = Object.assign({}, c.headers);
+      delete headers['content-type'];
+      st.mine = true;
+      let res;
+      try {
+        res = await f.call(window, 'https://spclient.wg.spotify.com/recently-played/v3/user/' + encodeURIComponent(user) + '/recently-played?format=json&offset=0&limit=50&filter=default%2Ctrack&market=from_token', { headers });
+      } finally { st.mine = false; }
+      if (!res.ok) throw new Error('Spotify (' + res.status + ')');
+      const played = (((await res.json()) || {}).playContexts || [])
+        .map(p => ({ uri: /^spotify:track:/.test(p.uri || '') ? p.uri : p.lastPlayedTrackUri, at: p.lastPlayedTime }))
+        .filter(p => p.uri && p.at);
+      const uris = [...new Set(played.map(p => p.uri))], meta = {};
+      for (let i = 0; i < uris.length; i += 50) {
+        for (const t of collect(await this.gql('fetchEntitiesForRecentlyPlayed', { uris: uris.slice(i, i + 50) }))) meta[t.uri] = t;
+      }
+      return { plays: played.filter(p => meta[p.uri]).map(p => Object.assign({ at: p.at }, meta[p.uri])) };
+    },
     // Every liked song, page by page (the Liked Songs page, if Spotify
     // changed its query).
     async liked() {
@@ -470,7 +501,7 @@ const BOOT: &str = r#"
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 const API: &str = "https://api.spotify.com/v1";
 const SCOPES: &str = "user-read-private user-library-read user-read-playback-state \
-    user-modify-playback-state user-read-currently-playing playlist-read-private";
+    user-modify-playback-state user-read-currently-playing playlist-read-private user-read-recently-played";
 
 fn config() -> oauth::Config {
     oauth::Config {
@@ -571,6 +602,22 @@ fn track_of(item: &Value) -> Option<Track> {
         added_ms: nsh_core::time::unix_ms() as u64,
         entry: None,
     })
+}
+
+/// The plays of a recently-played answer (`items: [{ track, played_at }]`),
+/// newest first.
+fn recent_of(value: &Value) -> Vec<RecentPlay> {
+    value
+        .get("items")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|item| {
+            let track = track_of(item.get("track")?)?;
+            let at = chrono::DateTime::parse_from_rfc3339(item.get("played_at")?.as_str()?).ok()?;
+            Some(RecentPlay { track, at_ms: at.timestamp_millis().max(0) as u64, day_only: false })
+        })
+        .collect()
 }
 
 /// `s` as a JavaScript string literal.
@@ -717,6 +764,31 @@ impl Plugin for Spotify {
                 .and_then(Value::as_array)
                 .map(|items| items.iter().filter_map(|i| track_of(i.get("track")?)).collect())
                 .unwrap_or_default())
+        }))
+    }
+    /// The Web API's recently played (the last 50 tracks, with the time
+    /// each was played), with OAuth; through the web player's session,
+    /// that or Spotify's own list (`recent` in its page).
+    fn recently_played(&self) -> Option<LocalFuture<Result<Vec<RecentPlay>, String>>> {
+        Some(Box::pin(async move {
+            if super::webapp::available() {
+                let answer = super::webapp::eval(&WEB, "window.__anyamp.recent()").await?;
+                if let Some(api) = answer.get("api") {
+                    return Ok(recent_of(api));
+                }
+                return Ok(answer
+                    .get("plays")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|p| {
+                        let track = page_tracks(&Value::Array(vec![p.clone()])).pop()?;
+                        Some(RecentPlay { track, at_ms: p.get("at")?.as_u64()?, day_only: false })
+                    })
+                    .collect());
+            }
+            let value = request("GET", "/me/player/recently-played?limit=50", None).await?;
+            Ok(recent_of(&value))
         }))
     }
     fn sign_in(&self) -> LocalFuture<Result<(), String>> {

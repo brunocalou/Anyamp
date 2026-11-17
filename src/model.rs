@@ -102,6 +102,17 @@ pub struct RemotePlaylist {
     pub fixed: bool,
 }
 
+/// A play a source remembers (its own history: what the user played there,
+/// in Anyamp or in the source's own apps).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RecentPlay {
+    pub track: Track,
+    /// When it played (ms since the epoch); with `day_only`, the start of
+    /// that day (local time), as the source tells no more.
+    pub at_ms: u64,
+    pub day_only: bool,
+}
+
 /// A row of playlists a source suggests, under its title.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Shelf {

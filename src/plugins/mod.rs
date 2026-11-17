@@ -25,7 +25,7 @@ use nsh_core::prelude::*;
 
 
 use crate::{
-    model::{RemotePlaylist, Shelf, Track},
+    model::{RecentPlay, RemotePlaylist, Shelf, Track},
     persist, secrets,
     ui::icons::Icon,
 };
@@ -196,6 +196,11 @@ pub trait Plugin: Sync {
     fn search(&self, query: String) -> LocalFuture<Result<Vec<Track>, String>>;
     /// The user's own tracks at the provider (liked songs), if it has any.
     fn library(&self) -> Option<LocalFuture<Result<Vec<Track>, String>>> {
+        None
+    }
+    /// What the user played at the source lately (in Anyamp or in the
+    /// source's own apps), newest first, if the source keeps a history.
+    fn recently_played(&self) -> Option<LocalFuture<Result<Vec<RecentPlay>, String>>> {
         None
     }
     /// What it can do with playlists (nothing, by default). The methods
@@ -442,10 +447,47 @@ fn probe() {
                     "skins" => Route::Skins,
                     "sources" => Route::Sources,
                     "queue" => Route::Queue,
+                    "history" => Route::History,
                     "library" => Route::Library,
                     "search" => Route::Search,
                     _ => Route::Home,
                 });
+            });
+            continue;
+        }
+        if id == "eval" {
+            // `eval:spotify`: runs the script in `ANYAMP_EVAL` in that web app's page, logs the answer.
+            let (app, script) = (query, std::env::var("ANYAMP_EVAL").unwrap_or_default());
+            let (app, script) = (app.to_owned(), script.to_owned());
+            crate::ui::root::spawn_task(async move {
+                timer(std::time::Duration::from_secs(12)).await;
+                let Some(web) = webapp::apps().into_iter().find(|a| a.id == app) else { return };
+                log::info!("probe eval {app}: {:?}", webapp::eval(web, &script).await);
+                // `ANYAMP_EVAL2`: a second script a minute and a half later (to read what the first left running).
+                if let Ok(later) = std::env::var("ANYAMP_EVAL2") {
+                    timer(std::time::Duration::from_secs(90)).await;
+                    log::info!("probe eval2 {app}: {:?}", webapp::eval(web, &later).await);
+                }
+            });
+            continue;
+        }
+        if id == "recent" {
+            // `recent:spotify` (or youtube): reads the source's history and logs it.
+            let source = query.to_owned();
+            crate::ui::root::spawn_task(async move {
+                timer(std::time::Duration::from_secs(15)).await;
+                let Some(plugin) = by_id(&source) else { return };
+                let Some(read) = untracked(|| plugin.recently_played()) else {
+                    return log::info!("probe recent {source}: no history (signed in: {})", untracked(|| status(&source).signed_in));
+                };
+                match read.await {
+                    Ok(plays) => log::info!(
+                        "probe recent {source}: {} plays: {:?}",
+                        plays.len(),
+                        plays.iter().take(8).map(|r| (r.track.display(), r.at_ms, r.day_only)).collect::<Vec<_>>()
+                    ),
+                    Err(e) => log::warn!("probe recent {source}: {e}"),
+                }
             });
             continue;
         }

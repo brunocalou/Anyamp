@@ -395,6 +395,7 @@ fn restart() {
     s.media.set(Media::default());
     s.status.set(Status::Loading);
     s.session.update(|n| *n += 1);
+    crate::history::starting(current_untracked());
     load_auto_eq();
 }
 
@@ -534,6 +535,9 @@ fn advance(ended: bool) {
 // --- What sessions report ---------------------------------------------------
 
 pub(crate) fn report_status(status: Status) {
+    if status == Status::Playing {
+        crate::history::started();
+    }
     store().status.set(status);
 }
 
