@@ -26,11 +26,13 @@ pub fn page(id: String) -> impl IntoElement {
     let draft = signal(String::new());
     let cover = move || tracks.with(|t| t.iter().find_map(|t| t.artwork.clone()));
     let total_ms = move || tracks.with(|t| t.iter().filter_map(|t| t.duration_ms).sum::<u64>());
+    let play_id = stored(id.clone());
     let play = move |shuffle: bool| {
         settings::update(|s| s.shuffle = shuffle);
         let all = tracks.get_untracked();
         let start = if shuffle && !all.is_empty() { (nsh_core::time::unix_ms() as usize) % all.len() } else { 0 };
-        player::play_list(all, start);
+        let from = crate::model::PlayedFrom::Playlist { id: play_id.get(), name: name.get_untracked() };
+        player::play_from(all, start, Some(from));
     };
     let rename_id = stored(id.clone());
     let commit = move || {

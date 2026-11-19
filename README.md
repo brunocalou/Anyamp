@@ -73,6 +73,16 @@ Filters split the timeline: *Anyamp* is what played here; a source is what playe
 select as in every list, to play, queue, add to a playlist or a new one, save to the library or remove. A removed
 play the source also remembers stays hidden, so the next read does not bring it back. A source joins by implementing
 `Plugin::recently_played`.
+Above the plays, *Playlists played* lists the playlists Anyamp played from (its own and the sources'), each once, the
+last first: pressed, one opens; its ▶ plays it again. The one the queue plays now is outlined. Each play keeps the
+playlist it came from (`PlayedFrom` in `src/model.rs`); an Anyamp playlist since deleted is left out.
+
+## Picking up where you left off
+
+The queue, its current song, the playlist it plays and the place in the song are kept as they change
+(`anyamp.player.queue`, and `anyamp.player.position` every 5 s of play and on pause). On the next start the queue comes
+back paused on that song at that place; Play resumes there (the session seeks once the engine plays). A seek before
+pressing Play moves where it starts.
 
 ## Lyrics
 

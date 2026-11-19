@@ -264,6 +264,62 @@ fn history() -> (String, String) {
 }
 
 #[test]
+fn the_queue_comes_back_paused_where_it_was() -> Result<(), String> {
+    let track = |id: &str, title: &str| {
+        serde_json::json!({ "id": format!("local:{id}"), "source": "local", "title": title, "artist": "Band", "duration_ms": 240_000, "locator": id })
+    };
+    let queue = serde_json::json!({
+        "tracks": [track("a", "First Song"), track("b", "Second Song"), track("c", "Third Song")],
+        "index": 1,
+        "origin": { "kind": "remote", "source": "spotify", "id": "road", "name": "Road Trip" },
+    });
+    let position = serde_json::json!({ "index": 1, "ms": 61_000 });
+    let mut app = start_with([
+        ("anyamp.player.queue".to_owned(), queue.to_string()),
+        ("anyamp.player.position".to_owned(), position.to_string()),
+    ]);
+    // The song it was on, at its place, not playing yet.
+    app.wait_for("Second Song")?;
+    app.wait_for("1:01")?;
+    app.press("label:Queue")?;
+    app.wait_for("Third Song")?;
+    Ok(())
+}
+
+#[test]
+fn recently_played_lists_the_playlists_played() -> Result<(), String> {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    let play = |key: &str, title: &str, ago_min: u64, origin: serde_json::Value| {
+        serde_json::json!({
+            "key": key,
+            "track": { "id": format!("spotify:{key}"), "source": "spotify", "title": title, "locator": key },
+            "at_ms": now - ago_min * 60_000,
+            "in_app": true,
+            "origin": origin,
+        })
+    };
+    let road = serde_json::json!({ "kind": "remote", "source": "spotify", "id": "road", "name": "Road Trip" });
+    // An Anyamp playlist since deleted is not offered.
+    let gone = serde_json::json!({ "kind": "playlist", "id": "gone", "name": "Deleted Mix" });
+    let plays = serde_json::json!([
+        play("k1", "Highway Song", 5, road.clone()),
+        play("k2", "Desert Song", 9, road),
+        play("k3", "Lost Song", 20, gone),
+    ]);
+    let mut app = start_with([("anyamp.history".to_owned(), plays.to_string())]);
+    app.press("label:Recently played")?;
+    app.wait_for("Playlists played")?;
+    // Each playlist once, however many of its songs played.
+    assert_eq!(app.screen().count("label:Road Trip")?, 1);
+    assert_eq!(app.screen().count("text:Deleted Mix")?, 0);
+    app.wait_for("label:Play Road Trip")?;
+    // Filtered to another source, it goes.
+    app.press("role:tab >> text:YouTube")?;
+    app.wait_for_gone("text:Playlists played", std::time::Duration::from_secs(2))?;
+    Ok(())
+}
+
+#[test]
 fn recently_played_starts_empty() -> Result<(), String> {
     let mut app = start();
     app.press("label:Recently played")?;

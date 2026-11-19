@@ -419,6 +419,18 @@ fn source_playlist_rows(source: &'static str, picked: impl Fn() -> Vec<Track> + 
         .collect()
 }
 
+/// The playlist a list's rows play from, when it is one.
+fn played_from(context: &Context) -> Option<crate::model::PlayedFrom> {
+    match context {
+        Context::Playlist(id) => {
+            let name = untracked(|| crate::library::playlist(id).map(|p| p.name)).unwrap_or_default();
+            Some(crate::model::PlayedFrom::Playlist { id: id.clone(), name })
+        }
+        Context::Remote { source, id, .. } => Some(crate::remote::played_from(source, id)),
+        _ => None,
+    }
+}
+
 fn row(tracks: Memo<Vec<Track>>, at: Position, context: Rc<Context>, wide: Memo<bool>, selection: Selection, list_drag: Drag) -> impl IntoElement {
     let track = computed(move || tracks.with(|t| t.get(at.index()).cloned()));
     let id = move || track.with(|t| t.as_ref().map(|t| t.id.clone()).unwrap_or_default());
@@ -440,6 +452,8 @@ fn row(tracks: Memo<Vec<Track>>, at: Position, context: Rc<Context>, wide: Memo<
     let selecting = move || selection.active.get();
     let selected = move || selecting() && selection.ids.with(|ids| ids.contains(&id()));
     let in_results = matches!(*context, Context::Results | Context::History);
+    // The playlist the list is, read when a row plays (kept as a Copy).
+    let from = stored((*context).clone());
     let play = move || {
         if in_queue {
             return player::play_at(untracked(|| at.index()));
@@ -453,7 +467,7 @@ fn row(tracks: Memo<Vec<Track>>, at: Position, context: Rc<Context>, wide: Memo<
             return;
         }
         let all = tracks.get_untracked();
-        player::play_list(all, untracked(|| at.index()));
+        player::play_from(all, untracked(|| at.index()), from.with(|c| played_from(c)));
     };
     // While a row is dragged it follows the pointer and the rows between
     // where it was and where it would land step aside, on springs.

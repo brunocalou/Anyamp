@@ -19,7 +19,7 @@ use nsh_core::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    model::{RecentPlay, Track, new_id},
+    model::{PlayedFrom, RecentPlay, Track, new_id},
     persist, player, plugins,
 };
 
@@ -54,6 +54,9 @@ pub struct Play {
     /// come back on the next read.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
+    /// The playlist it played from, when Anyamp played it from one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<PlayedFrom>,
 }
 
 #[derive(Clone, Copy)]
@@ -65,8 +68,8 @@ struct Store {
 
 thread_local! {
     static STORE: Cell<Option<Store>> = const { Cell::new(None) };
-    /// The track just started, recorded once it plays.
-    static PENDING: RefCell<Option<Track>> = const { RefCell::new(None) };
+    /// The track just started, and its playlist, recorded once it plays.
+    static PENDING: RefCell<Option<(Track, Option<PlayedFrom>)>> = const { RefCell::new(None) };
     /// When each source's history was last read.
     static SYNCED: RefCell<HashMap<&'static str, u64>> = RefCell::new(HashMap::new());
 }
@@ -90,21 +93,22 @@ fn now() -> u64 {
 
 // --- Recording ----------------------------------------------------------------
 
-/// The player starts `track` (recorded once it plays).
-pub(crate) fn starting(track: Option<Track>) {
-    PENDING.with(|p| *p.borrow_mut() = track);
+/// The player starts `track`, from playlist `origin` (recorded once it
+/// plays).
+pub(crate) fn starting(track: Option<Track>, origin: Option<PlayedFrom>) {
+    PENDING.with(|p| *p.borrow_mut() = track.map(|t| (t, origin)));
 }
 
 /// The track started last now plays: it joins the history.
 pub(crate) fn started() {
-    let Some(track) = PENDING.with(|p| p.borrow_mut().take()) else { return };
-    record(track, now());
+    let Some((track, origin)) = PENDING.with(|p| p.borrow_mut().take()) else { return };
+    record(track, origin, now());
 }
 
-fn record(track: Track, at_ms: u64) {
+fn record(track: Track, origin: Option<PlayedFrom>, at_ms: u64) {
     let track = Track { entry: None, ..player::entry_track(track) };
     store().plays.update(|plays| {
-        plays.insert(0, Play { key: new_id(), track, at_ms, day_only: false, in_app: true, source_ms: None, hidden: false });
+        plays.insert(0, Play { key: new_id(), track, at_ms, day_only: false, in_app: true, source_ms: None, hidden: false, origin });
         plays.truncate(MAX);
     });
     save();
@@ -115,6 +119,33 @@ fn record(track: Track, at_ms: u64) {
 /// Every play the user sees, newest first (tracked).
 pub fn plays() -> Vec<Play> {
     store().plays.with(|p| p.iter().filter(|p| !p.hidden).cloned().collect())
+}
+
+/// A playlist played lately: its last play, and a cover from its tracks.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlayedList {
+    pub origin: PlayedFrom,
+    pub last: Play,
+    pub artwork: Option<String>,
+}
+
+/// The playlists Anyamp played from, each once, the last played first
+/// (tracked); at most `max`.
+pub fn playlists(max: usize) -> Vec<PlayedList> {
+    store().plays.with(|plays| {
+        let mut lists: Vec<PlayedList> = Vec::new();
+        for p in plays.iter().filter(|p| !p.hidden) {
+            let Some(origin) = &p.origin else { continue };
+            if let Some(l) = lists.iter_mut().find(|l| l.origin.key() == origin.key()) {
+                if l.artwork.is_none() {
+                    l.artwork = p.track.artwork.clone();
+                }
+            } else if lists.len() < max {
+                lists.push(PlayedList { origin: origin.clone(), last: p.clone(), artwork: p.track.artwork.clone() });
+            }
+        }
+        lists
+    })
 }
 
 /// Whether any source is being read (tracked).
@@ -313,6 +344,7 @@ fn merge(plays: &mut Vec<Play>, source: &str, remote: Vec<RecentPlay>, now_ms: u
             in_app: false,
             source_ms: Some(r.at_ms),
             hidden: false,
+            origin: None,
         });
     }
     let added = new.len();
@@ -340,7 +372,7 @@ mod tests {
     }
 
     fn in_app(t: Track, at_ms: u64) -> Play {
-        Play { key: new_id(), track: t, at_ms, day_only: false, in_app: true, source_ms: None, hidden: false }
+        Play { key: new_id(), track: t, at_ms, day_only: false, in_app: true, source_ms: None, hidden: false, origin: None }
     }
 
     fn remote(t: Track, at_ms: u64, day_only: bool) -> RecentPlay {

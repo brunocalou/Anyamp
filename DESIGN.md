@@ -72,6 +72,8 @@ marquee, visualizer, spinner) do not start, and press scales are off.
 | Recently played | Page, filters | Header rises 8 pt `SLOW`; one sliding selection for the filter (All, Anyamp, a source); the list's first rows rise in a wave |
 | Recently played | Sources read | The subtitle says so; Refresh dims (disabled) until they answer; new plays take their place in the list without motion |
 | Recently played | Select | As every list: checkboxes slide in 8 pt `FAST`, the action bar drops in 6 pt `BASE`; removed plays leave at once |
+| Recently played | Playlists played | Cards rise 8 pt `SLOW` in a wave; hover wash, press 0.98; the playing one's border and line turn primary at once (no motion: it follows the queue) |
+| Player bar | Start | The kept song shows paused at its place, with no motion; Play resumes there |
 | Home | Recently played row | Appears once something has played; tiles rise in a wave (as Recently added) |
 | Source playlist | Opens | Header rises 8 pt `SLOW`; a spinner holds the list's place until the tracks arrive; entries removed leave at once (put back if the source refuses) |
 | Video window (YouTube) | Appears | Grows from 0.9, `SLOW`; close button fades in on hover |

@@ -92,6 +92,16 @@ pub fn known(source: &str, id: &str) -> Option<RemotePlaylist> {
         })
 }
 
+/// Playlist `id` at `source` as a queue's origin, named as last read
+/// (untracked).
+pub fn played_from(source: &str, id: &str) -> crate::model::PlayedFrom {
+    let name = untracked(|| opened(source, id).ready().map(|(m, _)| m.name.clone()))
+        .filter(|n| !n.is_empty())
+        .or_else(|| known(source, id).map(|p| p.name))
+        .unwrap_or_default();
+    crate::model::PlayedFrom::Remote { source: source.to_owned(), id: id.to_owned(), name }
+}
+
 /// Whether playlist `id` is in the user's library at `source` (tracked).
 pub fn is_saved(source: &str, id: &str) -> bool {
     store().mine.with(|m| m.get(source).and_then(Load::ready).is_some_and(|l| l.iter().any(|p| p.id == id)))
@@ -210,7 +220,8 @@ pub fn play(p: RemotePlaylist, shuffle: bool) {
             Ok(tracks) if !tracks.is_empty() => {
                 crate::settings::update(|s| s.shuffle = shuffle);
                 let start = if shuffle { (nsh_core::time::unix_ms() as usize) % tracks.len() } else { 0 };
-                crate::player::play_list(tracks, start);
+                let from = crate::model::PlayedFrom::Remote { source: p.source.clone(), id: p.id.clone(), name: p.name.clone() };
+                crate::player::play_from(tracks, start, Some(from));
             }
             Ok(_) => toast::info(t!("playlists.empty_remote")),
             Err(e) => toast::error(e),

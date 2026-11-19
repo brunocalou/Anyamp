@@ -12,8 +12,11 @@ use nsh_core::prelude::*;
 
 pub use host::host;
 
+use serde::{Deserialize, Serialize};
+
 use crate::{
-    model::Track,
+    model::{PlayedFrom, Track},
+    persist,
     settings::{self, Repeat},
 };
 
@@ -48,6 +51,8 @@ pub(crate) enum Command {
 struct Store {
     queue: Signal<Vec<Track>>,
     index: Signal<Option<usize>>,
+    /// The playlist the queue plays, when it plays one.
+    origin: Signal<Option<PlayedFrom>>,
     status: Signal<Status>,
     position: Signal<u64>,
     duration: Signal<Option<u64>>,
@@ -83,9 +88,32 @@ pub struct Media {
 }
 
 const AUTO_EQ: &str = "anyamp.eq.tracks";
+/// The queue, its current track and its playlist, kept as they change.
+const QUEUE_KEY: &str = "anyamp.player.queue";
+/// Where the current track was, kept every few seconds and on pause.
+const POSITION_KEY: &str = "anyamp.player.position";
+/// How often (ms of the track) the position is kept while it plays.
+const POSITION_STEP: u64 = 5000;
+
+#[derive(Default, Serialize, Deserialize)]
+struct KeptQueue {
+    tracks: Vec<Track>,
+    index: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    origin: Option<PlayedFrom>,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct KeptPosition {
+    index: Option<usize>,
+    ms: u64,
+}
 
 thread_local! {
     static STORE: Cell<Option<Store>> = const { Cell::new(None) };
+    /// Where the next track to play starts (ms): the place it was left in
+    /// the last run, or one sought before it played.
+    static RESUME_AT: Cell<Option<u64>> = const { Cell::new(None) };
     static COMMANDS: RefCell<(VecDeque<Command>, Option<Waker>)> = const { RefCell::new((VecDeque::new(), None)) };
 }
 
@@ -94,12 +122,23 @@ fn store() -> Store {
 }
 
 pub fn init() {
+    // The queue as the last run left it: paused at its place, until the
+    // user plays.
+    let kept = persist::load::<KeptQueue>(QUEUE_KEY).unwrap_or_default();
+    let index = kept.index.filter(|&i| i < kept.tracks.len());
+    let at = persist::load::<KeptPosition>(POSITION_KEY)
+        .filter(|p| index.is_some() && p.index == index)
+        .map_or(0, |p| p.ms);
+    let duration = index.and_then(|i| kept.tracks[i].duration_ms);
+    let at = duration.map_or(at, |d| at.min(d));
+    RESUME_AT.with(|r| r.set((at > 0).then_some(at)));
     let store = Store {
-        queue: signal(Vec::new()),
-        index: signal(None),
+        queue: signal(kept.tracks),
+        index: signal(index),
+        origin: signal(kept.origin),
         status: signal(Status::Idle),
-        position: signal(0),
-        duration: signal(None),
+        position: signal(at),
+        duration: signal(duration),
         error: signal(None),
         session: signal(0),
         embed: signal(None),
@@ -115,6 +154,30 @@ pub fn init() {
         settings::get(|s| crate::audio::dsp::Params { volume: s.volume, balance: s.balance, eq: s.eq.clone() })
     });
     effect(move || crate::audio::set_params(params.get()));
+    keep(store);
+}
+
+/// Keeps the queue as it changes, and the position every few seconds of
+/// play and when it pauses or stops, for the next run.
+fn keep(store: Store) {
+    effect(move || {
+        let kept = KeptQueue { tracks: store.queue.get(), index: store.index.get(), origin: store.origin.get() };
+        if kept.tracks.is_empty() {
+            persist::remove(QUEUE_KEY);
+            persist::remove(POSITION_KEY);
+        } else {
+            persist::save(QUEUE_KEY, &kept);
+        }
+    });
+    let mark = computed(move || {
+        (store.index.get(), store.position.get() / POSITION_STEP, store.status.get() == Status::Playing)
+    });
+    effect(move || {
+        let (index, _, _) = mark.get();
+        if index.is_some() {
+            persist::save(POSITION_KEY, &KeptPosition { index, ms: store.position.get_untracked() });
+        }
+    });
 }
 
 // --- The equalizer and balance ----------------------------------------------
@@ -238,6 +301,11 @@ pub fn index() -> Option<usize> {
     store().index.get()
 }
 
+/// The playlist the queue plays, when it plays one (tracked).
+pub fn origin() -> Option<PlayedFrom> {
+    store().origin.get()
+}
+
 pub fn status() -> Status {
     store().status.get()
 }
@@ -311,6 +379,12 @@ pub(crate) fn web_ref() -> ElementRef {
 
 /// Plays `tracks` from `start`, replacing the queue.
 pub fn play_list(tracks: Vec<Track>, start: usize) {
+    play_from(tracks, start, None);
+}
+
+/// Plays `tracks` from `start`, replacing the queue, as playlist `origin`
+/// (`None`: tracks picked from elsewhere).
+pub fn play_from(tracks: Vec<Track>, start: usize, origin: Option<PlayedFrom>) {
     if tracks.is_empty() {
         return;
     }
@@ -319,6 +393,7 @@ pub fn play_list(tracks: Vec<Track>, start: usize) {
     batch(|| {
         s.queue.set(tracks);
         s.index.set(Some(start));
+        s.origin.set(origin);
         restart();
     });
 }
@@ -388,6 +463,7 @@ pub fn remove_at(index: usize) {
 
 fn restart() {
     let s = store();
+    RESUME_AT.with(|r| r.set(None));
     clear_commands();
     s.position.set(0);
     s.duration.set(current_untracked().and_then(|t| t.duration_ms));
@@ -395,7 +471,7 @@ fn restart() {
     s.media.set(Media::default());
     s.status.set(Status::Loading);
     s.session.update(|n| *n += 1);
-    crate::history::starting(current_untracked());
+    crate::history::starting(current_untracked(), s.origin.get_untracked());
     load_auto_eq();
 }
 
@@ -411,7 +487,13 @@ pub fn resume() {
         Status::Paused => send(Command::Resume),
         Status::Idle => {
             if s.index.get_untracked().is_some() {
+                // From where it was left (the last run, or a seek).
+                let at = RESUME_AT.with(Cell::take);
                 restart();
+                if let Some(at) = at {
+                    RESUME_AT.with(|r| r.set(Some(at)));
+                    s.position.set(at);
+                }
             } else if s.queue.with_untracked(|q| !q.is_empty()) {
                 play_at(0);
             }
@@ -443,6 +525,11 @@ pub fn seek(ms: u64) {
     let s = store();
     let ms = s.duration.get_untracked().map_or(ms, |d| ms.min(d));
     s.position.set(ms);
+    if s.status.get_untracked() == Status::Idle {
+        // Nothing plays: the track starts there when it does.
+        RESUME_AT.with(|r| r.set(Some(ms)));
+        return;
+    }
     send(Command::Seek(ms));
 }
 
@@ -539,6 +626,11 @@ pub(crate) fn report_status(status: Status) {
         crate::history::started();
     }
     store().status.set(status);
+    if status == Status::Playing
+        && let Some(at) = RESUME_AT.with(Cell::take)
+    {
+        seek(at);
+    }
 }
 
 pub(crate) fn report_position(position: u64, duration: Option<u64>) {
@@ -671,6 +763,7 @@ pub fn reorder_queue(keys: &[String]) {
 /// Empties the queue and stops.
 pub fn clear_queue() {
     retain_queue(|_, _| false);
+    store().origin.set(None);
 }
 
 /// Removes the queue's tracks at `indices`.

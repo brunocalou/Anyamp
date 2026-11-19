@@ -363,6 +363,8 @@
     "clear_title": "Limpar seu histórico?",
     "clear_body": "O Anyamp esquece todas as reproduções listadas aqui. O Spotify e o YouTube mantêm seus próprios históricos; o que eles lembram não volta para cá.",
     "filter": "Filtrar reproduções",
+    "playlists": "Playlists tocadas",
+    "play_playlist": "Tocar %{name}",
     "remove": "Remover do histórico",
     "empty_title": "Nada tocado ainda",
     "empty_body": "O que você toca no Anyamp aparece aqui, junto com o que você ouviu no Spotify e no YouTube depois de entrar.",

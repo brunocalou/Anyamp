@@ -363,6 +363,8 @@
     "clear_title": "Clear your listening history?",
     "clear_body": "Anyamp forgets every play listed here. Spotify and YouTube keep their own histories; what they remember does not come back here.",
     "filter": "Filter plays",
+    "playlists": "Playlists played",
+    "play_playlist": "Play %{name}",
     "remove": "Remove from history",
     "empty_title": "Nothing played yet",
     "empty_body": "What you play in Anyamp shows up here, with what you played on Spotify and YouTube once you sign in.",

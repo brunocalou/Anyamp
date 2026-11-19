@@ -75,6 +75,33 @@ pub struct Origin {
     pub id: String,
 }
 
+/// What the queue plays: a playlist, Anyamp's own or a source's. Kept with
+/// the queue (so it comes back with it) and with each play (so Recently
+/// played lists the playlists played).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum PlayedFrom {
+    /// One of Anyamp's playlists.
+    Playlist { id: String, name: String },
+    /// A playlist at a source: the plugin's id, the playlist's id there.
+    Remote { source: String, id: String, name: String },
+}
+
+impl PlayedFrom {
+    /// Unique among origins.
+    pub fn key(&self) -> String {
+        match self {
+            PlayedFrom::Playlist { id, .. } => format!("anyamp/{id}"),
+            PlayedFrom::Remote { source, id, .. } => format!("{source}/{id}"),
+        }
+    }
+    pub fn name(&self) -> &str {
+        match self {
+            PlayedFrom::Playlist { name, .. } | PlayedFrom::Remote { name, .. } => name,
+        }
+    }
+}
+
 /// A playlist at a source: the user's own, one they follow, or one the
 /// source suggests. Its tracks are read when it opens.
 #[derive(Clone, Debug, Default, PartialEq)]
