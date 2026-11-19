@@ -83,6 +83,25 @@ pub struct Palette {
     pub corners: Corners,
     /// A wash of the gradient's first color behind the top of the pages.
     pub glow: bool,
+    /// A picture behind the app. Kept on this device only: a theme's text
+    /// ([`Palette::code`]) leaves it out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub backdrop: Option<Backdrop>,
+}
+
+/// A theme's background image: a picture the app keeps
+/// ([`crate::backdrops`]) and how strongly it shows over the background.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Backdrop {
+    /// Its name among the kept pictures.
+    pub image: String,
+    /// 0 (not at all) to 1 (the picture itself).
+    pub opacity: f32,
+}
+
+impl Backdrop {
+    /// How strongly a picture shows when first picked.
+    pub const OPACITY: f32 = 0.35;
 }
 
 impl Default for Palette {
@@ -107,7 +126,8 @@ impl Palette {
     }
 
     /// The theme as text to share: its colors, then its words
-    /// (`Anyamp theme: #7C3AED, …, subtle, soft, glow`).
+    /// (`Anyamp theme: #7C3AED, …, 30%, soft, glow`). The background image
+    /// stays on this device.
     pub fn code(&self) -> String {
         let colors = [&self.accent, &self.gradient[0], &self.gradient[1], &self.gradient[2], &self.surface]
             .map(|c| hex(c).to_hex().to_uppercase());
@@ -148,6 +168,7 @@ impl Palette {
                 .unwrap_or(0.3),
             corners: Corners::ALL.into_iter().find(|c| has(c.name())).unwrap_or_default(),
             glow: has("glow"),
+            backdrop: None,
         })
     }
 
@@ -169,6 +190,7 @@ impl Palette {
             tint: 0.15 + r(5) * 0.45,
             corners: Corners::ALL[(bytes[6] % 3) as usize],
             glow: bytes[7] % 2 == 0,
+            backdrop: None,
         }
     }
 }
@@ -194,6 +216,7 @@ impl Preset {
             tint: self.tint,
             corners: self.corners,
             glow: self.glow,
+            backdrop: None,
         }
     }
     /// Its line in the theme picker (`themes.blurb.<id>`).
@@ -336,6 +359,9 @@ pub struct Look {
     colors: BTreeMap<&'static str, AdaptiveColor>,
     pub radii: [f32; 4],
     pub glow: bool,
+    /// The picture behind it, if any (not a token: [`crate::backdrops`]
+    /// draws it).
+    pub backdrop: Option<Backdrop>,
 }
 
 impl Look {
@@ -368,7 +394,7 @@ fn base() -> Arc<BaseTheme> {
 pub fn look(id: &str, custom: Option<&Palette>, saved: &[Saved]) -> Look {
     if id == DEFAULT {
         let p = palette_of(DEFAULT, None, &[]);
-        return Look { colors: BTreeMap::new(), radii: p.corners.radii(), glow: p.glow };
+        return Look { colors: BTreeMap::new(), radii: p.corners.radii(), glow: p.glow, backdrop: None };
     }
     derive(&palette_of(id, custom, saved))
 }
@@ -565,7 +591,7 @@ pub fn derive(p: &Palette) -> Look {
     // Danger stays red, but readable on what the theme made of popovers.
     let danger = base().color("destructive").unwrap_or(AdaptiveColor::rgb(0xe11d48, 0xfb7185));
     set("destructive", both(readable(danger.light, l.popover, 4.5), readable(danger.dark, d.popover, 4.5)));
-    Look { colors: c, radii: p.corners.radii(), glow: p.glow }
+    Look { colors: c, radii: p.corners.radii(), glow: p.glow, backdrop: p.backdrop.clone() }
 }
 
 #[cfg(test)]
@@ -638,5 +664,21 @@ mod tests {
         assert_eq!(p.tint, 0.7);
         let p = Palette::from_code("Anyamp theme: #111111, #222222, #333333, #444444, #555555, 80%, round").unwrap();
         assert_eq!(p.tint, 0.8);
+    }
+
+    #[test]
+    fn a_background_image_stays_out_of_the_shared_text() {
+        let mut p = Palette::default();
+        p.backdrop = Some(Backdrop { image: "a1b2.png".into(), opacity: 0.5 });
+        let code = p.code();
+        assert!(!code.contains("a1b2"), "{code}");
+        let read = Palette::from_code(&code).unwrap();
+        assert_eq!(read.backdrop, None);
+        assert_eq!(Palette { backdrop: None, ..p.clone() }, read);
+        // Kept themes still carry it; older ones, with none, still read.
+        let kept: Palette = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+        assert_eq!(kept.backdrop, p.backdrop);
+        let older: Palette = serde_json::from_str(r##"{"accent":"#ff0000"}"##).unwrap();
+        assert_eq!(older.backdrop, None);
     }
 }

@@ -15,6 +15,9 @@ hierarchy on a lavender-tinted white.
   (Anyamp); every other theme is derived from seeds (accent, gradient, surface tint, corners, glow) for light and dark,
   with contrast enforced by the derivation. A theme also sets the radii and the `glow` number (the shell's wash).
   Colors the user picks are data: the theme previews and pickers draw them directly.
+  A theme's background image (`src/backdrops.rs`) is drawn under the shell at the theme's opacity (cover-fitted); the
+  sidebar lets it through at 82% while one is shown. Cards, popovers and the player bar stay opaque, so text keeps the
+  contrast the derivation gave it.
   The visuals (Visualizer, DJ) draw from the theme's brand gradient (`visuals::tint`: its hue and saturation, their own
   lightness and alpha); only the DJ level meter keeps its green, amber and red.
 - **Radii.** `radius-sm` 8 (controls, rows), `radius` 12 (toasts), `radius-lg` 18 (cards), `radius-xl` 24 (hero, panels).
@@ -84,6 +87,8 @@ marquee, visualizer, spinner) do not start, and press scales are off.
 | Settings → Theme | A theme is picked or edited | The whole app's colors follow at once (no cross-fade: tokens swap); dragging a color updates the app and both previews live, kept when the drag ends |
 | Settings → Theme | Color picker | Grows from 0.96 and slides 4 pt in; leaves faster to 0.98 (as menus); gradient stops scale 1.1 on hover, 0.94 on press |
 | Shell | Theme glow | Wash fades in, `SLOWER`, when a theme with glow is applied |
+| Shell | Background image | Fades in, `SLOWER`, when a theme brings one (or it finishes loading); its opacity follows the slider live |
+| Settings → Theme | Background image | The opacity row rises 4 pt, `BASE`, when an image is chosen; the thumbnail swaps in place |
 | Winamp | Marquee | Scrolls a skin pixel at a time (stepped) when the title does not fit |
 | Winamp | Visualizer | 19 bars in the skin's colors loop at their own paces while playing; fall to rest on pause |
 | Winamp | Time | Digits blink every 500 ms while paused, as Winamp does |

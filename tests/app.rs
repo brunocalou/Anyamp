@@ -373,6 +373,21 @@ fn a_saved_custom_theme_comes_back() -> Result<(), String> {
 }
 
 #[test]
+fn a_background_image_shows_its_opacity_and_is_removed() -> Result<(), String> {
+    let settings = r##"{"color_theme":"custom","custom_theme":{"accent":"#123456","gradient":["#111111","#222222","#333333"],"surface":"#444444","tint":0.3,"corners":"soft","glow":false,"backdrop":{"image":"gone.png","opacity":0.6}}}"##;
+    let mut app = start_with([("anyamp.settings".to_owned(), settings.to_owned())]);
+    app.press("label:Settings")?;
+    // A picture that can no longer be read leaves the app as it was.
+    app.wait_for("Change image…")?;
+    app.wait_for("60%")?;
+    app.wait_for("Opacity")?;
+    app.press("label:Remove background image")?;
+    app.wait_for("Choose image…")?;
+    app.wait_for_gone("text:Opacity", std::time::Duration::from_secs(2))?;
+    Ok(())
+}
+
+#[test]
 fn a_custom_theme_is_saved_edited_and_deleted() -> Result<(), String> {
     let mut app = start();
     app.press("label:Settings")?;

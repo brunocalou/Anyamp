@@ -466,7 +466,8 @@ fn sidebar(compact: impl Fn() -> bool + Copy + 'static) -> impl IntoElement {
     view()
         // Its width moves with the layout ([`toggle_sidebar`]).
         .w(move || px(if compact() { 64.0 } else { 236.0 }))
-        .bg(move || tokens::sidebar())
+        // A theme's picture shows through it, faintly.
+        .bg(move || if crate::backdrops::on() { tokens::sidebar().opacity(0.82) } else { tokens::sidebar() })
         .border_r_1()
         .border_color(move || tokens::border())
         .pt_safe_area()

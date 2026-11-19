@@ -3,6 +3,7 @@
 //! `"root"` names [`App`].
 
 mod audio;
+mod backdrops;
 mod blobs;
 mod blocker;
 mod deck;
@@ -51,12 +52,14 @@ pub fn App() -> impl IntoElement {
     player::init();
     media_keys::init();
     skins::init();
+    backdrops::init();
     shell::init();
     windows::init();
     view()
         .flex_1()
         .bg(move || ui::tokens::background())
         .text_color(move || ui::tokens::foreground())
+        .child(backdrops::layer())
         .child(shell::localized())
         .child(player::host())
         .child(plugins::webapp::host())

@@ -1,6 +1,7 @@
 //! The Theme section of Settings: the presets as cards drawn in their own
 //! colors, the user's own theme (an accent, the brand gradient, the
-//! surfaces, the corners, a glow) with previews of it in light and in dark,
+//! surfaces, the corners, a glow, a background image and its opacity) with
+//! previews of it in light and in dark,
 //! saving it to the user's themes (each with a menu to edit or delete it),
 //! and sharing a theme as a line of text. The Appearance setting still
 //! picks light or dark within the theme.
@@ -15,12 +16,13 @@ use nsh_core::prelude::*;
 
 use crate::{
     settings,
-    themes::{self, CUSTOM, Corners, Look, PRESETS, Palette, Saved},
+    backdrops,
+    themes::{self, Backdrop, CUSTOM, Corners, Look, PRESETS, Palette, Saved},
     ui::{
         button::{Size, Variant, button, icon_button, icon_trigger, trigger},
         controls::{Segment, field, segmented, switch_row, text_field},
         icons::{Icon, icon},
-        dialog, motion, toast, tokens,
+        dialog, motion, root, toast, tokens,
     },
 };
 
@@ -103,6 +105,7 @@ fn save_changes(palette: Palette) {
         }
         s.color_theme = theme.id.clone();
     });
+    root::spawn_task(backdrops::prune());
     toast::success(t!("themes.updated", name = theme.name));
 }
 
@@ -125,6 +128,7 @@ fn confirm_delete(theme: Saved) {
                     s.custom_origin = None;
                 }
             });
+            root::spawn_task(backdrops::prune());
             toast::info(t!("themes.deleted", name = theme.name.clone()));
         }),
     });
@@ -196,7 +200,10 @@ pub fn section() -> impl IntoElement {
 fn share() {
     let code = settings::get(|s| themes::palette_of(&s.color_theme, s.custom_theme.as_ref(), &s.saved_themes).code());
     set_clipboard(code);
-    toast::success(t!("themes.copied"));
+    let has_image = settings::get(|s| {
+        themes::palette_of(&s.color_theme, s.custom_theme.as_ref(), &s.saved_themes).backdrop.is_some()
+    });
+    toast::success(if has_image { t!("themes.copied_without_image") } else { t!("themes.copied") });
 }
 
 /// Uses the theme whose text is on the clipboard.
@@ -383,6 +390,8 @@ fn mini_window(look: Rc<Look>, side: Side, height: f32) -> View {
     let [_, sm, lg, _] = look.radii;
     let (sm, lg) = (sm * 0.5, lg * 0.45);
     let bar = |w: f32, color: AdaptiveColor| view().w(px(w)).h(px(4.0)).rounded_full().bg(color);
+    let backdrop = look.backdrop.clone();
+    let has_backdrop = backdrop.is_some();
     view()
         .h(px(height))
         .flex_row()
@@ -391,10 +400,23 @@ fn mini_window(look: Rc<Look>, side: Side, height: f32) -> View {
         .border_1()
         .border_color(c("border"))
         .bg(c("background"))
+        // The theme's picture, as the app draws it: under everything, the
+        // sidebar letting it through faintly.
+        .child(backdrop.map(|b| {
+            dynamic(move || match backdrops::picture(&b.image) {
+                Some(src) => image(src)
+                    .absolute()
+                    .inset_0()
+                    .object_fit(ResizeMode::Cover)
+                    .opacity(b.opacity)
+                    .into_element(),
+                None => view().into_element(),
+            })
+        }))
         .child(
             view()
                 .w(px(46.0))
-                .bg(c("sidebar"))
+                .bg(if has_backdrop { c("sidebar").opacity(0.82) } else { c("sidebar") })
                 .border_r_1()
                 .border_color(c("sidebar-border"))
                 .px(px(5.0))
@@ -559,6 +581,27 @@ fn editor(draft: Signal<Palette>) -> impl IntoElement {
                             Some(t!("themes.glow_help")),
                             move || draft.with(|p| p.glow),
                             move |v| change(Box::new(move |p| p.glow = v), true),
+                        ))
+                        .child(field(
+                            t!("themes.image"),
+                            Some(t!("themes.image_help")),
+                            backdrop_control(
+                                move || draft.with(|p| p.backdrop.clone()),
+                                move |o, end| {
+                                    change(
+                                        Box::new(move |p| {
+                                            if let Some(b) = p.backdrop.as_mut() {
+                                                b.opacity = o;
+                                            }
+                                        }),
+                                        end,
+                                    )
+                                },
+                                move || {
+                                    change(Box::new(|p| p.backdrop = None), true);
+                                    root::spawn_task(backdrops::prune());
+                                },
+                            ),
                         )),
                 )
                 .child(
@@ -849,6 +892,113 @@ fn tint_slider(
             text(move || format!("{}%", (value() * 100.0).round() as u32))
                 .w(px(40.0))
                 .text_right()
+                .text_size(px(12.5))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(move || tokens::muted_foreground()),
+        )
+}
+
+/// Asks for a picture and puts it behind the user's theme, at the opacity
+/// the one it replaces had.
+fn choose_backdrop() {
+    root::spawn_task(async {
+        let Some(image) = backdrops::choose().await else { return };
+        let mut palette = untracked(current_palette);
+        let opacity = palette.backdrop.as_ref().map_or(Backdrop::OPACITY, |b| b.opacity);
+        palette.backdrop = Some(Backdrop { image, opacity });
+        use_custom(palette);
+        backdrops::prune().await;
+    });
+}
+
+/// The theme's background image: a thumbnail of it, a button to choose one
+/// (or another) and one to remove it; with one, how strongly it shows.
+fn backdrop_control(
+    get: impl Fn() -> Option<Backdrop> + Copy + 'static,
+    set_opacity: impl Fn(f32, bool) + Copy + 'static,
+    remove: impl Fn() + Copy + 'static,
+) -> impl IntoElement {
+    let has = move || get().is_some();
+    let opacity = move || get().map_or(0.0, |b| b.opacity);
+    let thumbnail = move || get().and_then(|b| backdrops::picture(&b.image));
+    view()
+        .gap_3()
+        .child(
+            view()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .child(
+                    view()
+                        .w(px(72.0))
+                        .h(px(44.0))
+                        .rounded(move || tokens::radius_sm())
+                        .overflow_hidden()
+                        .border_1()
+                        .border_color(move || tokens::border())
+                        .bg(move || tokens::muted())
+                        .items_center()
+                        .justify_center()
+                        .child(dynamic(move || match thumbnail() {
+                            Some(src) => image(src).absolute().inset_0().object_fit(ResizeMode::Cover).into_element(),
+                            None => icon(Icon::Image, 18.0).text_color(move || tokens::muted_foreground()).into_element(),
+                        })),
+                )
+                .child(dynamic(move || {
+                    let label = if has() { t!("themes.image_change") } else { t!("themes.image_choose") };
+                    untracked(move || button(label, Some(Icon::Upload), Variant::Outline, Size::Sm, choose_backdrop).into_element())
+                }))
+                .child(when(has, move || {
+                    icon_button(Icon::Trash, t!("themes.image_remove"), Variant::Ghost, Size::Sm, remove)
+                })),
+        )
+        .child(when(has, move || {
+            percent_slider(t!("themes.image_opacity"), opacity, set_opacity)
+                .bind_motion(&motion::entering(motion::rise(4.0, motion::BASE, 0.0)))
+        }))
+}
+
+/// A slider from 0 to 100%, its value beside it.
+fn percent_slider(
+    label: String,
+    value: impl Fn() -> f32 + Copy + 'static,
+    set: impl Fn(f32, bool) + Copy + 'static,
+) -> View {
+    let read = |v: &SliderValue| match v {
+        SliderValue::Single(v) | SliderValue::Range(_, v) => (*v / 100.0) as f32,
+    };
+    view()
+        .flex_row()
+        .items_center()
+        .gap_3()
+        .child(text(label.clone()).text_size(px(12.5)).text_color(move || tokens::muted_foreground()))
+        .child(
+            slider()
+                .flex_1()
+                .min_w(px(160.0))
+                .value(move || Some(SliderValue::Single((value() * 100.0).round() as f64)))
+                .accessibility_label(label)
+                .on_change(move |v: &SliderValue| set(read(v), false))
+                .on_change_end(move |v: &SliderValue| set(read(v), true))
+                .track_style(|s| s.h(px(28.0)).justify_center().cursor_pointer())
+                .indicator_style(move |s| s.h(px(6.0)).rounded_full().bg(move || tokens::muted()))
+                .range_style(move |s| s.h(px(6.0)).rounded_full().bg(move || tokens::primary()))
+                .thumb_style(move |s| {
+                    s.size(px(18.0))
+                        .rounded_full()
+                        .bg(rgb(0xffffff))
+                        .border_1()
+                        .border_color(move || tokens::border())
+                        .shadow_md()
+                })
+                .thumb_class("focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"),
+        )
+        .child(
+            text(move || format!("{}%", (value() * 100.0).round() as u32))
+                .w(px(40.0))
+                .text_right()
+                .tabular_nums()
                 .text_size(px(12.5))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(move || tokens::muted_foreground()),

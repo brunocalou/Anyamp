@@ -46,8 +46,11 @@ every hue at every tint). The editor previews both appearances side by side; any
 **Save** names the theme and adds it to *Your themes* above the presets; each saved theme's ⋯ menu opens it in the editor
 (*Save changes* writes back to it, *Save as new* makes another) or deletes it (after asking; a theme in use keeps its
 look as your custom theme).
+A theme can also have a **background image** (PNG, JPEG, WebP or BMP) behind the sidebar and the pages, with an opacity
+slider. The picture is kept on this device (`<data>/Backdrops/`, IndexedDB on the web), shrunk to at most 2560 px a
+side when shown, and deleted once no theme uses it (`src/backdrops.rs`).
 Share copies the theme as a line of text (`Anyamp theme: #EC4899, #F72585, #7209B7, #4CC9F0, #6D28D9, 55%, soft,
-glow`); Import reads one from the clipboard; Surprise me rolls a random, coherent one.
+glow`), without its background image; Import reads one from the clipboard; Surprise me rolls a random, coherent one.
 
 ## Playlists
 
