@@ -20,6 +20,9 @@ hierarchy on a lavender-tinted white.
   contrast the derivation gave it.
   The visuals (Visualizer, DJ) draw from the theme's brand gradient (`visuals::tint`: its hue and saturation, their own
   lightness and alpha); only the DJ level meter keeps its green, amber and red.
+  The Visualizer's shader effects (`src/pages/shaders.rs`: Aurora, Warp, Ribbons, Horizon) take the same
+  gradient as a uniform (`brand(t)`, and `neon(t)` at full light), tone-map with ACES and dither; where the platform
+  has no GPU or a program does not compile, the stage draws the canvas's Nebula instead.
 - **Radii.** `radius-sm` 8 (controls, rows), `radius` 12 (toasts), `radius-lg` 18 (cards), `radius-xl` 24 (hero, panels).
 - **Type.** System font. Page titles 28/700 (−0.5 tracking), section titles 19/700, body 13–14, meta 12 muted.
 - **The `ui` layer** (`src/ui/`): `button` (Brand, Primary, Secondary, Ghost, Outline, Danger × Sm/Md/Lg; icon and
@@ -43,7 +46,7 @@ hierarchy on a lavender-tinted white.
 | Distances | 6–10 pt rows and cards, 16 pt the bar, 40 pt Now Playing | |
 
 Reduced motion: every `Motion` lands at its end without moving (NSH), looping animations (bars, cover breathing,
-marquee, visualizer, spinner) do not start, and press scales are off.
+marquee, visualizer, spinner) do not start, the shader effects pause, and press scales are off.
 
 ## Motion inventory
 

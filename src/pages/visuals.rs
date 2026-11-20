@@ -71,6 +71,9 @@ pub struct Frame {
     pub beat: f32,
     /// Beats so far.
     pub beats: u64,
+    /// How far the music has carried the GPU effects: it grows with time,
+    /// faster when loud and on the beat.
+    pub travel: f32,
     pub sparks: Vec<Spark>,
     pub source: Source,
     /// The beat's running average (for finding the next one).
@@ -130,6 +133,7 @@ impl Frame {
             last_beat = time;
         }
         let bass_avg = self.bass_avg * 0.94 + bass * 0.06;
+        let travel = if source == Source::Silent { self.travel } else { self.travel + dt * (0.3 + bass * 1.4 + beat * 0.6) };
         let mut sparks: Vec<Spark> = self
             .sparks
             .iter()
@@ -167,6 +171,7 @@ impl Frame {
             time,
             beat,
             beats,
+            travel,
             sparks,
             source,
             bass_avg,

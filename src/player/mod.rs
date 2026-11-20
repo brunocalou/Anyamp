@@ -464,6 +464,12 @@ pub fn remove_at(index: usize) {
 }
 
 fn restart() {
+    reload();
+    crate::history::starting(current_untracked(), store().origin.get_untracked());
+}
+
+/// Loads the current track again from its start, in a new session.
+fn reload() {
     let s = store();
     RESUME_AT.with(|r| r.set(None));
     clear_commands();
@@ -473,7 +479,6 @@ fn restart() {
     s.media.set(Media::default());
     s.status.set(Status::Loading);
     s.session.update(|n| *n += 1);
-    crate::history::starting(current_untracked(), s.origin.get_untracked());
     load_auto_eq();
 }
 
@@ -486,6 +491,10 @@ pub fn pause() {
 pub fn resume() {
     let s = store();
     match s.status.get_untracked() {
+        // A paused stream's connection goes stale (the station drops it, and
+        // the player may never say so): a station plays again from a fresh
+        // connection, at the live edge, without joining the history again.
+        Status::Paused if current_untracked().is_some_and(|t| is_live_track(&t)) => reload(),
         Status::Paused => send(Command::Resume),
         Status::Idle => {
             if s.index.get_untracked().is_some() {

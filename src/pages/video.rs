@@ -2,31 +2,38 @@
 //! plays the track's video (a video file, YouTube's player) large, and
 //! otherwise shows effects drawn from the sound playing now
 //! ([`super::visuals`]): a spectrum, a scope, a halo around the cover, a
-//! nebula and a waterfall of the spectrum over time. A label on the stage
-//! says whether it hears the sound or stands in for it.
+//! nebula and a waterfall of the spectrum over time, drawn on a canvas; and
+//! GPU effects drawn by shaders ([`super::shaders`]): an aurora, a warp
+//! tunnel, neon ribbons of the waveform and a neon horizon, all in one
+//! select. A label on the stage says whether it hears
+//! the sound or stands in for it.
 
 use std::f32::consts::TAU;
 
 use nsh_core::{
     canvas::{CanvasGradient, Composite, LineCap},
     prelude::*,
+    shader::Shader,
 };
+use nsh_base::{SelectEntry, SelectItem, SelectValue, select};
 use serde::{Deserialize, Serialize};
 
-use super::visuals::{self, BANDS, Frame, HISTORY, Source};
+use super::{
+    shaders,
+    visuals::{self, BANDS, Frame, HISTORY, Source},
+};
 use crate::{
     player::{self, Status},
     settings,
     shell::STAGE_TOP,
     ui::{
-        controls::{Segment, segmented},
         icons::{Icon, icon},
         motion, tokens,
     },
 };
 
 /// An effect of the stage.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Effect {
     /// The spectrum's bars.
@@ -38,6 +45,57 @@ pub enum Effect {
     Nebula,
     /// The spectrum over time.
     Waterfall,
+    // Drawn by shaders. (`orb` and `prism`, since removed, read as the
+    // aurora.)
+    #[serde(alias = "orb", alias = "prism")]
+    Aurora,
+    Warp,
+    Ribbons,
+    Horizon,
+}
+
+/// The canvas's effects, then the shaders'.
+const CLASSIC: [Effect; 5] = [Effect::Bars, Effect::Scope, Effect::Radial, Effect::Nebula, Effect::Waterfall];
+const GPU: [Effect; 4] = [Effect::Aurora, Effect::Warp, Effect::Ribbons, Effect::Horizon];
+
+impl Effect {
+    /// Whether a shader draws it.
+    pub fn is_gpu(self) -> bool {
+        GPU.contains(&self)
+    }
+
+    fn label(self) -> String {
+        match self {
+            Effect::Bars => t!("video.bars"),
+            Effect::Scope => t!("video.scope"),
+            Effect::Radial => t!("video.radial"),
+            Effect::Nebula => t!("video.nebula"),
+            Effect::Waterfall => t!("video.waterfall"),
+            Effect::Aurora => t!("video.aurora"),
+            Effect::Warp => t!("video.warp"),
+            Effect::Ribbons => t!("video.ribbons"),
+            Effect::Horizon => t!("video.horizon"),
+        }
+    }
+
+    /// Its name in the settings (and the picker's value).
+    fn key(self) -> &'static str {
+        match self {
+            Effect::Bars => "bars",
+            Effect::Scope => "scope",
+            Effect::Radial => "radial",
+            Effect::Nebula => "nebula",
+            Effect::Waterfall => "waterfall",
+            Effect::Aurora => "aurora",
+            Effect::Warp => "warp",
+            Effect::Ribbons => "ribbons",
+            Effect::Horizon => "horizon",
+        }
+    }
+
+    fn from_key(key: &str) -> Option<Effect> {
+        CLASSIC.into_iter().chain(GPU).find(|e| e.key() == key)
+    }
 }
 
 fn pt(x: f32, y: f32) -> Point<Points> {
@@ -45,6 +103,8 @@ fn pt(x: f32, y: f32) -> Point<Points> {
 }
 
 fn draw(effect: Effect, f: &Frame, w: f32, h: f32, cover: Option<&str>) -> Painter {
+    // Where shaders cannot draw, their effects become the nebula.
+    let effect = if effect.is_gpu() { Effect::Nebula } else { effect };
     let mut p = Painter::new();
     if w <= 0.0 || h <= 0.0 {
         return p;
@@ -167,7 +227,7 @@ fn draw(effect: Effect, f: &Frame, w: f32, h: f32, cover: Option<&str>) -> Paint
             }
             p = p.restore();
         }
-        Effect::Nebula => {
+        Effect::Nebula | Effect::Aurora | Effect::Warp | Effect::Ribbons | Effect::Horizon => {
             p = p.save().composite(Composite::Lighter);
             let blobs = [(f.bass, 0.0_f32, 0.55), (f.mid, 2.1, 0.42), (f.high, 4.2, 0.3), (f.mid * 0.8, 1.0, 0.36), (f.bass * 0.7, 3.3, 0.46)];
             for (i, (energy, phase, radius)) in blobs.into_iter().enumerate() {
@@ -215,13 +275,7 @@ pub fn page() -> impl IntoElement {
     let showing_video = move || player::video().is_some() || player::embed().is_some();
     let idle = move || player::current().is_none() || player::status() == Status::Idle;
     let g = super::gutter();
-    let effects = vec![
-        Segment { value: Effect::Bars, label: Box::new(|| t!("video.bars")), icon: Some(Icon::Waves) },
-        Segment { value: Effect::Scope, label: Box::new(|| t!("video.scope")), icon: None },
-        Segment { value: Effect::Radial, label: Box::new(|| t!("video.radial")), icon: None },
-        Segment { value: Effect::Nebula, label: Box::new(|| t!("video.nebula")), icon: Some(Icon::Sparkles) },
-        Segment { value: Effect::Waterfall, label: Box::new(|| t!("video.waterfall")), icon: None },
-    ];
+    let energies = Energies::follow(frame);
     view()
         .flex_1()
         .child(
@@ -230,7 +284,6 @@ pub fn page() -> impl IntoElement {
                 .pt(px(28.0))
                 .h(px(STAGE_TOP - 12.0))
                 .flex_row()
-                .flex_wrap()
                 .items_end()
                 .justify_between()
                 .gap_4()
@@ -247,9 +300,7 @@ pub fn page() -> impl IntoElement {
                                 .text_color(move || tokens::muted_foreground()),
                         ),
                 )
-                .child(when(move || !showing_video(), move || {
-                    segmented(effects_clone(&effects), move || effect.get(), |e| settings::update(|s| s.video_effect = e))
-                })),
+                .child(when(move || !showing_video(), move || effect_select(move || effect.get()))),
         )
         .child(
             view()
@@ -265,13 +316,22 @@ pub fn page() -> impl IntoElement {
                 .child(visuals::cover_probe())
                 .bind_motion(&motion::entering(motion::grow(0.97, motion::SLOWER, 0.0)))
                 .child(when(move || !showing_video(), move || {
-                    canvas(move || {
-                        let (w, h) = stage_size.get();
-                        let cover = visuals::cover_uri();
-                        frame.with(|f| draw(effect.get(), f, w, h, cover.as_deref()))
+                    dynamic(move || {
+                        let chosen = effect.get();
+                        match shaders_available().then(|| shaders::program(chosen)).flatten() {
+                            Some(program) => untracked(move || gpu_stage(program, frame, energies)),
+                            None => untracked(move || {
+                                canvas(move || {
+                                    let (w, h) = stage_size.get();
+                                    let cover = visuals::cover_uri();
+                                    frame.with(|f| draw(effect.get(), f, w, h, cover.as_deref()))
+                                })
+                                .absolute()
+                                .inset_0()
+                                .into_element()
+                            }),
+                        }
                     })
-                    .absolute()
-                    .inset_0()
                 }))
                 .child(when(move || !showing_video() && !idle(), move || source_label(frame)))
                 .child(when(move || idle() && !showing_video(), || {
@@ -288,26 +348,114 @@ pub fn page() -> impl IntoElement {
         )
 }
 
-/// The effects' segments again (the control is made again as the stage
-/// shows or hides a video).
-fn effects_clone(effects: &[Segment<Effect>]) -> Vec<Segment<Effect>> {
-    effects
+/// The effect picker: the canvas's effects, then the shaders' (where
+/// shaders draw), in one list.
+fn effect_select(chosen: impl Fn() -> Effect + Copy + 'static) -> impl IntoElement {
+    let gpu = shaders_available();
+    let items: Vec<SelectItem> = CLASSIC
         .iter()
-        .map(|s| {
-            let value = s.value;
-            Segment {
-                value,
-                label: Box::new(move || match value {
-                    Effect::Bars => t!("video.bars"),
-                    Effect::Scope => t!("video.scope"),
-                    Effect::Radial => t!("video.radial"),
-                    Effect::Nebula => t!("video.nebula"),
-                    Effect::Waterfall => t!("video.waterfall"),
-                }),
-                icon: s.icon,
+        .chain(GPU.iter().filter(|_| gpu))
+        .map(|e| SelectItem::new(e.key(), e.label()))
+        .collect();
+    select()
+        .items(items)
+        .value(move || SelectValue::from(chosen().key()))
+        .accessibility_label(t!("video.effect"))
+        .offset(px(4.0))
+        .popup_style(|s| {
+            s.p_1()
+                .min_w(px(180.0))
+                .rounded(px(10.0))
+                .bg(move || tokens::popover())
+                .border_1()
+                .border_color(move || tokens::border())
+                .shadow_xl()
+        })
+        .item_class("focus:bg-accent")
+        .item_style(|s| s.h(px(30.0)).px_2().rounded(px(6.0)).flex_row().items_center().cursor_pointer())
+        .render_item(move |entry: &SelectEntry| {
+            let value = entry.value.clone();
+            view()
+                .flex_row()
+                .items_center()
+                .gap_3()
+                .child(text(entry.title.clone()).text_size(px(13.0)).font_weight(FontWeight::MEDIUM))
+                .child(when(move || chosen().key() == value.as_ref(), || icon(Icon::Check, 14.0)))
+        })
+        .on_change(|v: &Option<SharedString>| {
+            if let Some(e) = v.as_deref().and_then(Effect::from_key) {
+                settings::update(|s| s.video_effect = e);
             }
         })
-        .collect()
+        .trigger(
+            view()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .h(px(32.0))
+                .pl_3()
+                .pr_2()
+                .rounded(move || tokens::radius_sm())
+                .bg(move || tokens::muted())
+                .cursor_pointer()
+                .hover(|s| s.bg(move || tokens::hover()))
+                .focus_visible(|s| s.outline(px(2.0)).outline_color(move || tokens::ring()))
+                .child(text(move || chosen().label()).text_size(px(13.0)).font_weight(FontWeight::MEDIUM).number_of_lines(1))
+                .child(icon(Icon::ChevronDown, 14.0).text_color(move || tokens::muted_foreground())),
+        )
+}
+
+/// The sound's energies as animated values: set about 30 times a second,
+/// they glide to each new value natively, so the shaders move smoothly at
+/// the display's rate.
+#[derive(Clone, Copy)]
+struct Energies {
+    bass: AnimatedValue,
+    mid: AnimatedValue,
+    high: AnimatedValue,
+    beat: AnimatedValue,
+    travel: AnimatedValue,
+}
+
+impl Energies {
+    fn follow(frame: Signal<Frame>) -> Energies {
+        let e = Energies {
+            bass: animated_value(0.0),
+            mid: animated_value(0.0),
+            high: animated_value(0.0),
+            beat: animated_value(0.0),
+            travel: animated_value(0.0),
+        };
+        effect(move || {
+            frame.with(|f| {
+                for (value, to) in [(e.bass, f.bass), (e.mid, f.mid), (e.high, f.high), (e.beat, f.beat), (e.travel, f.travel)] {
+                    let _ = value.timing(to, 45.0, Easing::Linear);
+                }
+            })
+        });
+        e
+    }
+}
+
+/// The stage drawn by a shader effect's `program`.
+fn gpu_stage(program: Shader, frame: Signal<Frame>, e: Energies) -> AnyElement {
+    let still = move || player::status() != Status::Playing || reduce_motion();
+    shader()
+        .source(program)
+        .uniform("levels", move || frame.with(|f| shaders::levels(&f.levels)))
+        .uniform("wave", move || frame.with(|f| shaders::wave(&f.wave)))
+        .uniform("palette", shaders::palette)
+        .uniform("bass", &e.bass)
+        .uniform("mid", &e.mid)
+        .uniform("high", &e.high)
+        .uniform("beat", &e.beat)
+        .uniform("travel", &e.travel)
+        .paused(still)
+        .absolute()
+        .inset_0()
+        .accessibility_elements_hidden(true)
+        .pointer_events(PointerEvents::None)
+        .into_element()
 }
 
 /// Where the stage's sound comes from: heard, being listened for, or a
@@ -349,4 +497,19 @@ fn source_label(frame: Signal<Frame>) -> impl IntoElement {
                 .cursor_pointer()
                 .child(text(t!("video.allow")).text_size(px(12.0)).font_weight(FontWeight::SEMIBOLD).text_color(white()))
         }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Effect;
+
+    #[test]
+    fn keys_match_the_settings_and_removed_effects_read_as_the_aurora() {
+        assert_eq!(serde_json::from_str::<Effect>("\"orb\"").unwrap(), Effect::Aurora);
+        assert_eq!(serde_json::from_str::<Effect>("\"prism\"").unwrap(), Effect::Aurora);
+        for e in super::CLASSIC.into_iter().chain(super::GPU) {
+            assert_eq!(serde_json::to_string(&e).unwrap(), format!("\"{}\"", e.key()));
+            assert_eq!(Effect::from_key(e.key()), Some(e));
+        }
+    }
 }

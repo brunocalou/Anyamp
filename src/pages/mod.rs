@@ -14,6 +14,7 @@ pub mod queue;
 pub mod radio;
 pub mod search;
 pub mod settings;
+pub mod shaders;
 pub mod skins;
 pub mod themes;
 pub mod sources;
