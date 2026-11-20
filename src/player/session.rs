@@ -102,7 +102,10 @@ async fn audio(plugin: &'static dyn Plugin, track: Track) {
     if track.is_video() {
         return video(src).await;
     }
-    if crate::audio::plays(&src) {
+    // A live stream plays in the platform's player: Anyamp's engine reads
+    // files (and, on the web, would hear silence from another site's
+    // stream through Web Audio).
+    if crate::audio::plays(&src) && !super::is_live_track(&track) {
         return engine(&src).await;
     }
     let mut settings = nsh_core::audio::PlayerSettings::default();

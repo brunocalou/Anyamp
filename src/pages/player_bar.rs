@@ -92,14 +92,63 @@ pub fn progress_row() -> View {
                 .text_right()
                 .text_color(move || tokens::muted_foreground()),
         )
-        .child(slider(player::progress, t!("player.seek"), player::seek_fraction))
+        .child(when(move || !player::is_live(), || slider(player::progress, t!("player.seek"), player::seek_fraction)))
+        .child(when(player::is_live, live_line))
         .child(
-            text(move || player::duration().map(time).unwrap_or_else(|| "–:––".into()))
+            text(move || if player::is_live() { String::new() } else { player::duration().map(time).unwrap_or_else(|| "–:––".into()) })
                 .text_size(px(11.5))
                 .tabular_nums()
                 .w(px(42.0))
                 .text_color(move || tokens::muted_foreground()),
         )
+}
+
+/// In place of the seek slider while a live stream plays: a line with a
+/// "Live" mark, its dot breathing while it plays.
+fn live_line() -> View {
+    let pulse = animated_value(1.0);
+    effect(move || {
+        let playing = player::status() == Status::Playing;
+        if playing && !reduce_motion() {
+            let half = || {
+                let mut t = Timing::default();
+                t.duration_ms = 900.0;
+                t.easing = Easing::EaseInOut;
+                t
+            };
+            Animation::sequence([Animation::timing(&pulse, 0.3, half()), Animation::timing(&pulse, 1.0, half())]).looped(None).start();
+        } else {
+            pulse.set(1.0);
+        }
+    });
+    view()
+        .flex_1()
+        .flex_row()
+        .items_center()
+        .gap_2()
+        .h(px(18.0))
+        .label(t!("radio.live"))
+        .bind_motion(&motion::entering(motion::rise(0.0, motion::BASE, 0.0)))
+        .child(view().flex_1().h(px(3.0)).rounded_full().bg(move || tokens::muted()))
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(6.0))
+                .px(px(8.0))
+                .h(px(18.0))
+                .rounded_full()
+                .bg(move || tokens::destructive().opacity(0.14))
+                .child(view().size(px(6.0)).rounded_full().bg(move || tokens::destructive()).bind_opacity(&pulse))
+                .child(
+                    text(t!("radio.live").to_uppercase())
+                        .text_size(px(10.0))
+                        .font_weight(FontWeight::BOLD)
+                        .letter_spacing(px(0.6))
+                        .text_color(move || tokens::destructive()),
+                ),
+        )
+        .child(view().flex_1().h(px(3.0)).rounded_full().bg(move || tokens::muted()))
 }
 
 /// The volume: a mute button and a slider.

@@ -52,7 +52,8 @@
       "warning": "#d97706",
       "spotify": "#1db954",
       "youtube": "#ff0033",
-      "local": "#7c3aed"
+      "local": "#7c3aed",
+      "radio": "#ea580c"
     },
     "dark": {
       "background": "#0a0a0f",
@@ -100,7 +101,8 @@
       "warning": "#fbbf24",
       "spotify": "#1ed760",
       "youtube": "#ff3355",
-      "local": "#a78bfa"
+      "local": "#a78bfa",
+      "radio": "#fb923c"
     }
   }
 }

@@ -106,6 +106,7 @@ fn sources_list_every_plugin() -> Result<(), String> {
     app.wait_for("Search Spotify, play your liked songs.")?;
     app.wait_for("Search YouTube and play music videos.")?;
     app.wait_for("Songs and folders on this device.")?;
+    app.wait_for("Live radio from around the world, from Radio Browser.")?;
     Ok(())
 }
 
@@ -495,5 +496,46 @@ fn deleting_a_playlist_asks_in_the_app() -> Result<(), String> {
     app.press("label:Delete playlist")?;
     app.press("text:Delete")?;
     app.wait_for("Nothing here yet")?;
+    Ok(())
+}
+
+fn station(uuid: &str, name: &str) -> serde_json::Value {
+    serde_json::json!({
+        "uuid": uuid, "name": name, "url": format!("https://streams.example/{uuid}"),
+        "tags": ["jazz", "smooth jazz"], "country": "Brazil", "country_code": "BR", "state": "São Paulo",
+        "codec": "MP3", "bitrate": 128, "clicks": 10, "geo": [-46.6, -23.5],
+    })
+}
+
+#[test]
+fn saved_stations_list_and_can_be_removed() -> Result<(), String> {
+    let saved = serde_json::json!([station("s1", "Jazz Paulista"), station("s2", "Rádio Samba")]);
+    let mut app = start_with([("anyamp.radio.saved".to_owned(), saved.to_string())]);
+    app.press_key("mod+shift+r")?;
+    app.wait_for("Live stations from around the world, from Radio Browser")?;
+    app.press("Saved")?;
+    app.wait_for("Jazz Paulista")?;
+    app.wait_for("Rádio Samba")?;
+    app.wait_for("São Paulo, Brazil · jazz, smooth jazz")?;
+    app.press("label:Remove from saved >> nth=0")?;
+    app.wait_for("Removed Jazz Paulista from saved")?;
+    app.press("label:Remove from saved")?;
+    app.wait_for("No saved stations")?;
+    Ok(())
+}
+
+#[test]
+fn a_station_in_the_queue_comes_back_live_not_where_it_was() -> Result<(), String> {
+    let track = serde_json::json!({ "id": "radio:s1", "source": "radio", "title": "Jazz Paulista", "artist": "São Paulo, Brazil", "locator": "https://streams.example/s1" });
+    let queue = serde_json::json!({ "tracks": [track], "index": 0 });
+    let position = serde_json::json!({ "index": 0, "ms": 61_000 });
+    let mut app = start_with([
+        ("anyamp.player.queue".to_owned(), queue.to_string()),
+        ("anyamp.player.position".to_owned(), position.to_string()),
+    ]);
+    app.wait_for("Jazz Paulista")?;
+    // A live stream has no place to resume and no seek slider.
+    app.wait_for("label:Live")?;
+    assert_eq!(app.screen().count("1:01")?, 0);
     Ok(())
 }

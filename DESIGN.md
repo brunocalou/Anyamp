@@ -77,6 +77,15 @@ marquee, visualizer, spinner) do not start, and press scales are off.
 | Home | Recently played row | Appears once something has played; tiles rise in a wave (as Recently added) |
 | Source playlist | Opens | Header rises 8 pt `SLOW`; a spinner holds the list's place until the tracks arrive; entries removed leave at once (put back if the source refuses) |
 | Video window (YouTube) | Appears | Grows from 0.9, `SLOW`; close button fades in on hover |
+| Radio | Page, tabs | Header rises 8 pt `SLOW`; Explore / Saved is one sliding selection, `BASE`; the map grows in from 0.98 `SLOWER`, the list card rises 8 pt `SLOW` (+60 ms) |
+| Radio | Map drag | The map follows the pointer natively (pan values translate the canvas), 1:1; the camera takes the drag when it ends |
+| Radio | Zoom (wheel) | Follows the wheel at once, about the pointer |
+| Radio | Zoom buttons, country pressed, whole world, search framed, a result pressed | The camera glides `SLOW` on an ease-out (zoom in its logarithm); reduced motion: jumps |
+| Radio | Station hovered / playing | Its dot grows with a ring and its name, at once; the playing one has a halo |
+| Radio | Country chip, station card | Chip grows from 0.94 `BASE`; card rises 8 pt `SLOW`; both leave at once |
+| Radio | Loading stations | A chip with a spinner rises 4 pt `BASE` in the map's corner |
+| Radio | Station rows | First 12 rise 6 pt in a 40 ms wave; hover wash `INSTANT`; play glyph fades in over the cover `FAST`; heart press 0.9 |
+| Player bar | Live stream | The seek slider gives way to a *Live* mark; its dot breathes (0.3 ↔ 1 over 1.8 s) while it plays; still with reduced motion |
 | Toasts | Arrive / leave | Grow from 0.94 and fade, `SLOW`; dismiss on timer |
 | Empty states | Appear | Rise 12 pt, `SLOW` |
 | Segmented control | Selection | One background slides to the option, `BASE`, settle |

@@ -26,6 +26,7 @@ nsh package --target web     # static site in .nsh/out
 | Recently played | `src/history.rs` (plays, the sources' histories merged), `pages/history.rs` |
 | Source playlists | `src/remote.rs` (read, cached, imported, edited), `pages/playlists.rs`, `pages/remote_playlist.rs`; each plugin says what it can do (`PlaylistCaps`) |
 | Lyrics | `src/lyrics.rs`: LRCLIB, timed lines in Now Playing's Lyrics tab |
+| Radio | `src/radio/` (Radio Browser, saved stations, the world map's data and camera), `plugins/radio.rs`, `pages/radio.rs` |
 | Winamp skins | `src/skins/`: `.wsz` parsing, sprites, install/activate/delete; files copied to `<app data>/Skins/` (web: IndexedDB) |
 | Modern skins | `src/wal/`: `.wal` XML, MAKI bytecode interpreter, object engine; drawn by `src/pages/modern.rs` |
 | UI layer | `src/ui/`: tokens, motion, icons, buttons, controls, slider, toasts |
@@ -89,6 +90,27 @@ pressing Play moves where it starts.
 Now Playing's **Lyrics** tab shows the current track's words from [LRCLIB](https://lrclib.net), an open lyrics
 database, for any source: timed lines follow the song (a line pressed plays from there), else the plain text. A
 video's title is cleaned up first ("Artist - Song [Official Video]").
+
+## Radio
+
+**Radio** (⌘⇧R) plays live stations from [Radio Browser](https://www.radio-browser.info), a free directory kept by
+its community. *Explore* is a world map: drag to move it, scroll (or the + / − buttons) to zoom, the globe to see the
+whole world again. Countries are shaded by how many stations they have; each dot is a station (the world's most played
+load first, and a place's own as the map comes close to it). A dot pressed plays its station; a country pressed shows
+its stations and the map goes to it. Beside the map, the list follows what the map looks at, a country, or a search
+(by name or genre, which also frames its stations on the map). A row pressed plays its station with the list as the
+queue, so next and previous change stations. The heart keeps a station under *Saved* (`anyamp.radio.saved`).
+
+Stations are a source like the others (`plugins/radio.rs`): Search finds them too, and they go in the queue, the
+history and playlists. A station plays live in the platform's player (`AVPlayer` on macOS, an `<audio>` element on the
+web): it has no length, the bar shows *Live* instead of the seek slider, seeking does nothing, and the queue does not
+resume it where it was. The equalizer does not reach it. macOS allows plain-HTTP streams (`NSAllowsArbitraryLoadsForMedia`);
+a web build served over HTTPS cannot play `http://` streams (the browser blocks mixed content).
+
+The map is Natural Earth's 1:110m countries (public domain), packed into `assets/radio/world.bin` by
+`tools/worldmap/build.py` and drawn on a canvas in Web Mercator. Radio Browser's server list comes from
+`all.api.radio-browser.info`; a request that fails moves on to the next server. A station played is reported to it
+(`/json/url`), as it asks clients to.
 
 ## Media keys
 

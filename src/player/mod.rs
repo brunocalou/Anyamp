@@ -131,6 +131,8 @@ pub fn init() {
         .map_or(0, |p| p.ms);
     let duration = index.and_then(|i| kept.tracks[i].duration_ms);
     let at = duration.map_or(at, |d| at.min(d));
+    // A live stream starts where the broadcast is, not where it was left.
+    let at = if index.is_some_and(|i| is_live_track(&kept.tracks[i])) { 0 } else { at };
     RESUME_AT.with(|r| r.set((at > 0).then_some(at)));
     let store = Store {
         queue: signal(kept.tracks),
@@ -521,7 +523,21 @@ pub fn stop() {
     });
 }
 
+/// Whether `track` is a live stream (a radio station): no length, no
+/// seeking.
+pub fn is_live_track(track: &Track) -> bool {
+    track.source == crate::radio::SOURCE
+}
+
+/// Whether what plays is live (tracked).
+pub fn is_live() -> bool {
+    current().is_some_and(|t| is_live_track(&t))
+}
+
 pub fn seek(ms: u64) {
+    if untracked(is_live) {
+        return;
+    }
     let s = store();
     let ms = s.duration.get_untracked().map_or(ms, |d| ms.min(d));
     s.position.set(ms);
@@ -574,7 +590,7 @@ pub fn next() {
 /// The previous track, or the start of this one after three seconds.
 pub fn previous() {
     let s = store();
-    if s.position.get_untracked() > 3000 {
+    if s.position.get_untracked() > 3000 && !untracked(is_live) {
         seek(0);
         return;
     }

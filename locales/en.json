@@ -22,7 +22,8 @@
     "video": "Visualizer",
     "queue": "Queue",
     "history": "Recently played",
-    "dj": "DJ"
+    "dj": "DJ",
+    "radio": "Radio"
   },
   "home": {
     "morning": "Good morning",
@@ -477,5 +478,43 @@
     "save_title": "Name your theme",
     "name_placeholder": "Theme name",
     "save_confirm": "Save"
+  },
+  "radio": {
+    "tagline": "Live radio from around the world, from Radio Browser.",
+    "playback_note": "Stations play live: there is nothing to seek, and the equalizer does not reach them.",
+    "subtitle": "Live stations from around the world, from Radio Browser",
+    "explore": "Explore",
+    "saved": "Saved",
+    "search_placeholder": "Search stations by name or genre",
+    "on_map": "On the map",
+    "on_map_hint": "Drag to move, scroll to zoom. Press a dot to play, a country for its stations.",
+    "results": "Results for “%{query}”",
+    "count": "%{count} stations",
+    "count_one": "%{count} station",
+    "loading_map": "Loading stations…",
+    "zoom_in": "Zoom in",
+    "zoom_out": "Zoom out",
+    "whole_world": "Whole world",
+    "leave_country": "Show the whole map",
+    "save": "Save station",
+    "unsave": "Remove from saved",
+    "saved_toast": "Saved %{name}",
+    "unsaved_toast": "Removed %{name} from saved",
+    "play_station": "Play %{name}",
+    "none_title": "No stations found",
+    "none_body": "Try another name, or a genre such as jazz or news.",
+    "country_empty_title": "No stations here",
+    "country_empty_body": "Radio Browser lists no working station in this country yet.",
+    "area_empty_title": "No stations in view",
+    "area_empty_body": "Move or zoom the map; stations appear as they load.",
+    "saved_empty_title": "No saved stations",
+    "saved_empty_body": "Press the heart on a station to keep it here.",
+    "failed": "Radio Browser did not answer",
+    "retry": "Try again",
+    "live": "Live",
+    "unnamed": "Unnamed station",
+    "server_error": "Radio Browser answered %{status}",
+    "unreachable": "Radio Browser cannot be reached",
+    "map_label": "World map of radio stations"
   }
 }

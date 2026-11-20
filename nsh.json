@@ -10,7 +10,10 @@
   "icon": "design/icon.png",
   "macos": {
     "infoPlist": {
-      "NSAudioCaptureUsageDescription": "Anyamp listens to what its Spotify and YouTube pages play, to draw the visualizers and the DJ deck's meters from the real sound."
+      "NSAudioCaptureUsageDescription": "Anyamp listens to what its Spotify and YouTube pages play, to draw the visualizers and the DJ deck's meters from the real sound.",
+      "NSAppTransportSecurity": {
+        "NSAllowsArbitraryLoadsForMedia": true
+      }
     }
   }
 }

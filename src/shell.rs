@@ -38,6 +38,8 @@ pub enum Route {
     Video,
     /// The track as a record on a turntable.
     Dj,
+    /// Live radio: the world map, search and saved stations.
+    Radio,
     Sources,
     Skins,
     Settings,
@@ -320,6 +322,7 @@ fn shell() -> impl IntoElement {
     on_key("mod+k", |_| go(Route::Search));
     on_key("mod+,", |_| go(Route::Settings));
     on_key("mod+y", |_| go(Route::History));
+    on_key("mod+shift+r", |_| go(Route::Radio));
     on_key("mod+[", |_| go_back());
     on_key("mod+]", |_| go_forward());
     on_key("mod+alt+s", |_| toggle_sidebar());
@@ -399,6 +402,7 @@ fn content() -> impl IntoElement {
                     Route::RemotePlaylist(source, id) => pages::remote_playlist::page(source, id).into_element(),
                     Route::Video => pages::video::page().into_element(),
                     Route::Dj => pages::dj::page().into_element(),
+                    Route::Radio => pages::radio::page().into_element(),
                     Route::Sources => pages::sources::page().into_element(),
                     Route::Skins => pages::skins::page().into_element(),
                     Route::Settings => pages::settings::page().into_element(),
@@ -484,6 +488,7 @@ fn sidebar(compact: impl Fn() -> bool + Copy + 'static) -> impl IntoElement {
                     .child(nav_item(Icon::Search, || t!("nav.search"), Route::Search, compact))
                     .child(nav_item(Icon::Library, || t!("nav.library"), Route::Library, compact))
                     .child(nav_item(Icon::Collection, || t!("nav.playlists"), Route::Playlists, compact))
+                    .child(nav_item(Icon::Radio, || t!("nav.radio"), Route::Radio, compact))
                     .child(nav_item(Icon::History, || t!("nav.history"), Route::History, compact))
                     .child(nav_item(Icon::Queue, || t!("nav.queue"), Route::Queue, compact))
                     .child(nav_item(Icon::Waves, || t!("nav.video"), Route::Video, compact))

@@ -22,7 +22,8 @@
     "video": "Visualizador",
     "queue": "Fila",
     "history": "Tocadas recentemente",
-    "dj": "DJ"
+    "dj": "DJ",
+    "radio": "Rádio"
   },
   "home": {
     "morning": "Bom dia",
@@ -477,5 +478,43 @@
     "save_title": "Dê um nome ao tema",
     "name_placeholder": "Nome do tema",
     "save_confirm": "Salvar"
+  },
+  "radio": {
+    "tagline": "Rádio ao vivo do mundo todo, do Radio Browser.",
+    "playback_note": "As estações tocam ao vivo: não há como avançar, e o equalizador não as alcança.",
+    "subtitle": "Estações ao vivo do mundo todo, do Radio Browser",
+    "explore": "Explorar",
+    "saved": "Salvas",
+    "search_placeholder": "Busque estações por nome ou gênero",
+    "on_map": "No mapa",
+    "on_map_hint": "Arraste para mover, role para aproximar. Toque num ponto para ouvir, num país para ver suas estações.",
+    "results": "Resultados para “%{query}”",
+    "count": "%{count} estações",
+    "count_one": "%{count} estação",
+    "loading_map": "Carregando estações…",
+    "zoom_in": "Aproximar",
+    "zoom_out": "Afastar",
+    "whole_world": "Mundo inteiro",
+    "leave_country": "Mostrar o mapa inteiro",
+    "save": "Salvar estação",
+    "unsave": "Remover das salvas",
+    "saved_toast": "%{name} salva",
+    "unsaved_toast": "%{name} removida das salvas",
+    "play_station": "Tocar %{name}",
+    "none_title": "Nenhuma estação encontrada",
+    "none_body": "Tente outro nome ou um gênero, como jazz ou notícias.",
+    "country_empty_title": "Nenhuma estação aqui",
+    "country_empty_body": "O Radio Browser ainda não lista estações funcionando neste país.",
+    "area_empty_title": "Nenhuma estação à vista",
+    "area_empty_body": "Mova ou aproxime o mapa; as estações aparecem conforme carregam.",
+    "saved_empty_title": "Nenhuma estação salva",
+    "saved_empty_body": "Toque no coração de uma estação para guardá-la aqui.",
+    "failed": "O Radio Browser não respondeu",
+    "retry": "Tentar de novo",
+    "live": "Ao vivo",
+    "unnamed": "Estação sem nome",
+    "server_error": "O Radio Browser respondeu %{status}",
+    "unreachable": "Não foi possível alcançar o Radio Browser",
+    "map_label": "Mapa-múndi das estações de rádio"
   }
 }

@@ -15,6 +15,7 @@
 mod http;
 mod local;
 mod oauth;
+mod radio;
 mod spotify;
 pub mod webapp;
 mod youtube;
@@ -272,10 +273,11 @@ pub trait Plugin: Sync {
 static LOCAL: local::Local = local::Local;
 static SPOTIFY: spotify::Spotify = spotify::Spotify;
 static YOUTUBE: youtube::YouTube = youtube::YouTube;
+static RADIO: radio::Radio = radio::Radio;
 
 /// Every plugin, in the order the app shows them.
-pub fn all() -> [&'static dyn Plugin; 3] {
-    [&LOCAL, &SPOTIFY, &YOUTUBE]
+pub fn all() -> [&'static dyn Plugin; 4] {
+    [&LOCAL, &SPOTIFY, &YOUTUBE, &RADIO]
 }
 
 /// The plugin `id`.
@@ -448,6 +450,7 @@ fn probe() {
                     "sources" => Route::Sources,
                     "queue" => Route::Queue,
                     "history" => Route::History,
+                    "radio" => Route::Radio,
                     "library" => Route::Library,
                     "search" => Route::Search,
                     _ => Route::Home,

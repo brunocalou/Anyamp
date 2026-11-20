@@ -18,6 +18,7 @@ mod remote;
 mod persist;
 mod player;
 mod plugins;
+mod radio;
 mod secrets;
 mod settings;
 mod shell;
