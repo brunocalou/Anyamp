@@ -1,5 +1,5 @@
-//! DJ: the track as a record on a turntable. Its cover is the sleeve the
-//! record slides out of; the record turns at 33⅓ (or 45) and plays where
+//! DJ: the track as a record on a turntable, its cover the sleeve beside
+//! it and the record's label; the record turns at 33⅓ (or 45) and plays where
 //! the needle sits. A hand on the record scratches (the speed follows it,
 //! backwards too where the sound is Anyamp's own; elsewhere pulling it
 //! back moves the song back); the tonearm lifts
@@ -176,9 +176,6 @@ struct Deck {
     mode: Arm,
     /// A backspin's pull, fading.
     spin_back: f32,
-    /// The record coming out of the sleeve, 0 to 1.
-    intro: f32,
-    track: Option<String>,
     /// What the deck last told the sound.
     sent: dsp::Deck,
     /// When this deck paused the player (ms), so it does not read that as
@@ -207,13 +204,6 @@ fn tick(d: &mut Deck, g: &Geo, dt: f32) {
         d.time += dt;
     }
     let current = untracked(player::current);
-    // A new track: the record slides out of its sleeve.
-    let id = current.as_ref().map(|t| t.id.clone());
-    if id != d.track {
-        d.track = id;
-        d.intro = 0.0;
-    }
-    d.intro = (d.intro + dt / 0.7).min(1.0);
     // The player started or stopped elsewhere (the bar, a key): the deck
     // follows the change, not the state (its own start comes first).
     let was = d.last_status.replace(status);
@@ -379,10 +369,8 @@ fn draw(d: &Deck, f: &Frame, g: &Geo, cover: Option<&str>, title: &str) -> Paint
             .fill_color(hsla(0.0, 0.0, 0.85, 0.55))
             .fill_rect(g.cx + a.cos() * rr - 1.0, g.cy + a.sin() * rr - 1.0, 2.0, 2.0);
     }
-    // The record, coming out of the sleeve when a track starts.
-    let t = 1.0 - (1.0 - d.intro).powi(3);
-    let (rx, ry) = (g.sx + (g.cx - g.sx) * t, g.sy + (g.cy - g.sy) * t);
-    let r = g.r * (0.85 + 0.15 * t);
+    // The record, on the platter.
+    let (rx, ry, r) = (g.cx, g.cy, g.r);
     p = p
         .save()
         .shadow(hsla(0.0, 0.0, 0.0, 0.6), px(16.0), pt(0.0, 6.0))

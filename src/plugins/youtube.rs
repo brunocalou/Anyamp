@@ -24,6 +24,7 @@ pub static WEB: webapp::App = webapp::App {
     home: "https://www.youtube.com/",
     sign_in: "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F",
     done_prefix: "https://www.youtube.com",
+    signed_in: None,
     boot: BOOT,
     sign_out: "https://www.youtube.com/logout",
 };

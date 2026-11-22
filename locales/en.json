@@ -345,6 +345,16 @@
     "add_to_playlist": "Add to playlist",
     "drag": "Drag to reorder"
   },
+  "soundcloud": {
+    "tagline": "Search SoundCloud, play your likes and playlists.",
+    "playback_note": "Search works right away. Sign in with your SoundCloud account to see your likes, playlists and history. SoundCloud's own site runs hidden in Anyamp and plays the music; Go+ tracks play their 30-second preview without a subscription.",
+    "playback_note_web": "SoundCloud plays in the desktop app, where its own site runs hidden in Anyamp."
+  },
+  "applemusic": {
+    "tagline": "Search Apple Music, play your library and playlists.",
+    "playback_note": "Search works right away and plays 30-second previews. Sign in with your Apple Account (an Apple Music subscription) to play whole songs, your library and your playlists. Apple Music's own web player runs hidden in Anyamp and plays the music.",
+    "playback_note_web": "Apple Music plays in the desktop app, where its own web player runs hidden in Anyamp."
+  },
   "webapp": {
     "unreachable": "%{name} did not answer (%{reason}). Try again in a moment.",
     "desktop_only": "Signing in with your account works in the desktop app.",

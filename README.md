@@ -18,7 +18,7 @@ nsh package --target web     # static site in .nsh/out
 
 | Area | Where |
 |---|---|
-| Plugins (sources) | `src/plugins/`: `Plugin` trait; `local`, `spotify`, `youtube`. Add a provider by implementing `Plugin` and listing it in `plugins::all()` |
+| Plugins (sources) | `src/plugins/`: `Plugin` trait; `local`, `spotify`, `applemusic`, `youtube`, `soundcloud`, `radio`. Add a provider by implementing `Plugin` and listing it in `plugins::all()` |
 | Secrets | `src/secrets.rs`: macOS Keychain (`keyring`), Windows Credential Manager, Linux Secret Service; web: AES-GCM in IndexedDB under a non-extractable WebCrypto key |
 | OAuth | `src/plugins/oauth.rs`: PKCE; loopback redirect `http://127.0.0.1:43821/callback` on desktop, the app's page on the web |
 | Player | `src/player/`: queue, shuffle/repeat, one session per track on the plugin's engine (audio player, embedded web player, remote device) |
@@ -55,8 +55,8 @@ glow`), without its background image; Import reads one from the clipboard; Surpr
 
 ## Playlists
 
-**Playlists** shows every playlist: Anyamp's own, and for each source that has them (Spotify and YouTube on the
-desktops) the user's playlists there and the rows the source suggests (Spotify's home page; YouTube's mixes). A
+**Playlists** shows every playlist: Anyamp's own, and for each source that has them (Spotify, Apple Music, YouTube and SoundCloud on the
+desktops) the user's playlists there and the rows the source suggests (Spotify's home page; Apple Music's charts; YouTube's mixes; SoundCloud's Discover). A
 source's playlist plays, shuffles, imports into Anyamp (a playlist that can then take tracks from any source;
 importing again adds what it lacks), and is saved or removed at the source. Where the source allows it, the user
 adds and removes its tracks (any track's ⋯ menu lists the user's editable playlists at that track's source), and
@@ -128,9 +128,19 @@ browser's Media Session does the same.
   volume) and reads where it is.
 - **YouTube** (macOS): search works with no account; *Sign in to YouTube* (Google's own page) adds your liked videos.
   YouTube's site runs hidden in Anyamp: search uses the site's own API from its page, and tracks play in its watch page.
+- **Apple Music** (macOS): search and the charts' playlists work with no account, and a song plays Apple's 30-second
+  preview. *Sign in to Apple Music* (Apple's own sign-in, in Apple Music's page) plays whole songs (a subscription is
+  needed) and adds your library and playlists. Apple Music's web player runs hidden in Anyamp
+  (`src/plugins/applemusic.rs`): Anyamp uses the MusicKit instance it runs on for the catalog, the library and
+  playback (its own autoplay off, so Anyamp's queue decides what follows).
+- **SoundCloud** (macOS): search and the Discover page's selections work with no account; *Sign in to SoundCloud*
+  (SoundCloud's own page) adds your likes, playlists and listening history. SoundCloud's site runs hidden in Anyamp
+  (`src/plugins/soundcloud.rs`): its own API, called from its page with the page's client id and session, finds the
+  tracks, and the page plays the stream SoundCloud's player would (MP3, or HLS; never an encrypted one). Go+ tracks
+  play their 30-second preview without a subscription.
 - **On the web** a page cannot host another site's, so Spotify uses OAuth with your own app's client ID and plays
   through Spotify Connect on one of your devices, and YouTube uses a Data API v3 key and its embedded player, shown in
-  a small video window.
+  a small video window. Apple Music and SoundCloud play in the desktop app only.
 
 Ads and trackers are blocked in these pages (`src/blocker/`), from EasyList and EasyPrivacy, as Brave does: on macOS
 and Linux the lists are a WebKit content blocker (`assets/blocker/rules.zip`, compiled once and kept by WebKit) applied

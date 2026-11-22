@@ -12,10 +12,12 @@
 //! marked secret, and every token, live in [`crate::secrets`]; the rest in
 //! storage. To add a provider, implement [`Plugin`] and list it in [`all`].
 
+mod applemusic;
 mod http;
 mod local;
 mod oauth;
 mod radio;
+mod soundcloud;
 mod spotify;
 pub mod webapp;
 mod youtube;
@@ -273,11 +275,13 @@ pub trait Plugin: Sync {
 static LOCAL: local::Local = local::Local;
 static SPOTIFY: spotify::Spotify = spotify::Spotify;
 static YOUTUBE: youtube::YouTube = youtube::YouTube;
+static APPLE_MUSIC: applemusic::AppleMusic = applemusic::AppleMusic;
+static SOUNDCLOUD: soundcloud::SoundCloud = soundcloud::SoundCloud;
 static RADIO: radio::Radio = radio::Radio;
 
 /// Every plugin, in the order the app shows them.
-pub fn all() -> [&'static dyn Plugin; 4] {
-    [&LOCAL, &SPOTIFY, &YOUTUBE, &RADIO]
+pub fn all() -> [&'static dyn Plugin; 6] {
+    [&LOCAL, &SPOTIFY, &APPLE_MUSIC, &YOUTUBE, &SOUNDCLOUD, &RADIO]
 }
 
 /// The plugin `id`.
@@ -455,6 +459,15 @@ fn probe() {
                     "search" => Route::Search,
                     _ => Route::Home,
                 });
+            });
+            continue;
+        }
+        if id == "signin" {
+            // `signin:soundcloud`: opens that web app's sign-in window, logs how it ends.
+            let Some(app) = webapp::apps().into_iter().find(|a| a.id == query) else { continue };
+            crate::ui::root::spawn_task(async move {
+                timer(std::time::Duration::from_secs(2)).await;
+                log::info!("probe {} sign-in: {:?}", app.id, webapp::sign_in(app).await);
             });
             continue;
         }

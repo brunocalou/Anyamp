@@ -1,6 +1,6 @@
 //! The providers' own web apps, signed in and kept running out of sight.
-//! On the desktops Anyamp needs no API key or developer app for Spotify or
-//! YouTube: the user signs in on the provider's own page (a window showing
+//! On the desktops Anyamp needs no API key or developer app for Spotify,
+//! Apple Music, YouTube or SoundCloud: the user signs in on the provider's own page (a window showing
 //! it), and a hidden web view keeps that session (its cookies live in the
 //! app's web data). Searching, the user's library and playback all run as
 //! scripts inside the provider's page, which plays the audio itself.
@@ -27,6 +27,10 @@ pub struct App {
     pub sign_in: &'static str,
     /// A URL prefix that means the user is back from signing in.
     pub done_prefix: &'static str,
+    /// A check run in the sign-in page that says the user is in, used in
+    /// place of `done_prefix`. The page's storage then goes to the hidden
+    /// page along with the cookies, for apps that keep the session there.
+    pub signed_in: Option<&'static str>,
     /// Runs in the page before its own scripts.
     pub boot: &'static str,
     /// Signs out (visited in the hidden view).
@@ -61,8 +65,8 @@ fn store() -> Store {
 }
 
 /// Every app Anyamp can host.
-pub fn apps() -> [&'static App; 2] {
-    [&super::spotify::WEB, &super::youtube::WEB]
+pub fn apps() -> [&'static App; 4] {
+    [&super::spotify::WEB, &super::applemusic::WEB, &super::youtube::WEB, &super::soundcloud::WEB]
 }
 
 pub fn init() {
@@ -261,6 +265,25 @@ fn sign_in_window(st: Store) -> impl IntoElement {
     };
     let title = t!("webapp.sign_in_title", name = app.name);
     let adopting = stored(false);
+    let popups = stored(false);
+    // Signed in: the session goes to the hidden pages.
+    let adopt = move |title: String, storage: Option<(String, Value)>| {
+        if adopting.replace(true) {
+            return;
+        }
+        crate::ui::root::spawn_task(async move {
+            #[cfg(target_os = "macos")]
+            if !cookies::adopt(title).await {
+                log::warn!("sign-in: could not copy the session");
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = title;
+            if let Some((origin, storage)) = storage {
+                carry(app, &origin, &storage).await;
+            }
+            finish(Ok(()));
+        });
+    };
     os_window()
         .id(format!("sign-in-{}", app.id))
         .title(title.clone())
@@ -272,30 +295,76 @@ fn sign_in_window(st: Store) -> impl IntoElement {
             }
         })
         .content(move || {
-            let title = title.clone();
+            let on_nav = title.clone();
+            let on_message = title.clone();
             // A clean slate each time: no account remembered from a last try.
-            web_view(app.sign_in.to_owned())
+            let page = web_view(app.sign_in.to_owned())
                 .incognito(true)
                 .user_agent(SAFARI.to_owned())
                 .size_full()
                 .on_navigation_state_change(move |nav: &WebNavigation| {
+                    // Sign-ins with Google, Apple or Facebook open a window.
+                    #[cfg(target_os = "macos")]
+                    if !popups.replace(true) {
+                        popups::allow(on_nav.clone());
+                    }
                     let signing_page = nav.url.contains("login") || nav.url.contains("signin") || nav.url.contains("ServiceLogin");
-                    if !nav.loading && nav.url.starts_with(app.done_prefix) && !signing_page && !adopting.replace(true) {
-                        // Signed in: the session goes to the hidden pages.
-                        let title = title.clone();
-                        crate::ui::root::spawn_task(async move {
-                            #[cfg(target_os = "macos")]
-                            if !cookies::adopt(title).await {
-                                log::warn!("sign-in: could not copy the session");
-                            }
-                            #[cfg(not(target_os = "macos"))]
-                            let _ = title;
-                            finish(Ok(()));
-                        });
+                    if app.signed_in.is_none() && !nav.loading && nav.url.starts_with(app.done_prefix) && !signing_page {
+                        adopt(on_nav.clone(), None);
                     }
                 })
+                .on_message(move |data: &str| {
+                    let Ok(v) = serde_json::from_str::<Value>(data) else { return };
+                    if let (Some(origin), Some(storage)) = (v.get("origin").and_then(Value::as_str), v.get("signedIn")) {
+                        adopt(on_message.clone(), Some((origin.to_owned(), storage.clone())));
+                    }
+                });
+            match app.signed_in {
+                Some(check) => page.injected_java_script(watch(check)).into_element(),
+                None => page.into_element(),
+            }
         })
         .into_element()
+}
+
+/// Waits in the sign-in page for `check` to say the user is in, then sends
+/// the page's storage.
+#[cfg(not(target_arch = "wasm32"))]
+fn watch(check: &str) -> String {
+    format!(
+        r#"(async () => {{
+  if (window.top !== window || window.__anyampWatch) return;
+  window.__anyampWatch = true;
+  for (;;) {{
+    let ok = false;
+    try {{ ok = !!(await ({check})); }} catch (e) {{}}
+    if (ok) break;
+    await new Promise(r => setTimeout(r, 1000));
+  }}
+  // A moment for the page to finish writing its session.
+  await new Promise(r => setTimeout(r, 1500));
+  const storage = {{}};
+  for (let i = 0; i < localStorage.length; i++) {{ const k = localStorage.key(i); storage[k] = localStorage.getItem(k); }}
+  window.nsh.postMessage(JSON.stringify({{ origin: location.origin, signedIn: storage }}));
+}})();"#
+    )
+}
+
+/// Writes a sign-in page's `storage` into `app`'s hidden page (of the same
+/// `origin`), before it loads again.
+#[cfg(not(target_arch = "wasm32"))]
+async fn carry(app: &App, origin: &str, storage: &Value) {
+    if !app.home.starts_with(origin) || storage.as_object().is_none_or(|m| m.is_empty()) {
+        return;
+    }
+    let script = format!(
+        "(() => {{ if (location.origin !== {origin}) return false; const s = {storage}; for (const k in s) {{ try {{ localStorage.setItem(k, s[k]); }} catch (e) {{}} }} return true; }})()",
+        origin = Value::from(origin),
+    );
+    match eval(app, &script).await {
+        Ok(Value::Bool(true)) => {}
+        other => log::warn!("sign-in: could not carry {}'s storage: {other:?}", app.id),
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -338,30 +407,30 @@ pub(crate) mod cookies {
         None
     }
 
+    /// The web view in the window titled `title`.
+    pub(super) unsafe fn web_in(title: &str) -> Option<Retained<AnyObject>> {
+        let app_class = AnyClass::get(c"NSApplication")?;
+        let web_class = AnyClass::get(c"WKWebView")?;
+        let app: Option<Retained<AnyObject>> = unsafe { msg_send![app_class, sharedApplication] };
+        let windows: Option<Retained<NSArray<AnyObject>>> = unsafe { msg_send![&app?, windows] };
+        for window in windows.into_iter().flat_map(|w| w.to_vec()) {
+            let name: Option<Retained<NSString>> = unsafe { msg_send![&window, title] };
+            if name.is_some_and(|n| n.to_string() == title) {
+                let content: Option<Retained<AnyObject>> = unsafe { msg_send![&window, contentView] };
+                return content.and_then(|c| unsafe { find_web(&c, web_class) });
+            }
+        }
+        None
+    }
+
     unsafe fn start(title: &str, done: Arc<Mutex<Option<bool>>>) {
         let fail = |done: &Arc<Mutex<Option<bool>>>| {
             if let Ok(mut d) = done.lock() {
                 *d = Some(false);
             }
         };
-        let (Some(app_class), Some(web_class), Some(store_class)) =
-            (AnyClass::get(c"NSApplication"), AnyClass::get(c"WKWebView"), AnyClass::get(c"WKWebsiteDataStore"))
-        else {
-            return fail(&done);
-        };
-        let app: Option<Retained<AnyObject>> = unsafe { msg_send![app_class, sharedApplication] };
-        let Some(app) = app else { return fail(&done) };
-        let windows: Option<Retained<NSArray<AnyObject>>> = unsafe { msg_send![&app, windows] };
-        let mut web = None;
-        for window in windows.into_iter().flat_map(|w| w.to_vec()) {
-            let name: Option<Retained<NSString>> = unsafe { msg_send![&window, title] };
-            if name.is_some_and(|n| n.to_string() == title) {
-                let content: Option<Retained<AnyObject>> = unsafe { msg_send![&window, contentView] };
-                web = content.and_then(|c| unsafe { find_web(&c, web_class) });
-                break;
-            }
-        }
-        let Some(web) = web else { return fail(&done) };
+        let Some(store_class) = AnyClass::get(c"WKWebsiteDataStore") else { return fail(&done) };
+        let Some(web) = (unsafe { web_in(title) }) else { return fail(&done) };
         let config: Option<Retained<AnyObject>> = unsafe { msg_send![&web, configuration] };
         let Some(config) = config else { return fail(&done) };
         let source: Option<Retained<AnyObject>> = unsafe { msg_send![&config, websiteDataStore] };
@@ -395,6 +464,98 @@ pub(crate) mod cookies {
             timer(Duration::from_millis(100)).await;
         }
         false
+    }
+}
+
+/// Windows a sign-in page opens (macOS): signing in with Google, Apple or
+/// Facebook happens in a window the page opens and talks to. The sign-in
+/// page's web view gets a delegate that shows each over the page, sharing
+/// its session, until it closes itself.
+#[cfg(target_os = "macos")]
+mod popups {
+    use std::cell::RefCell;
+
+    use nsh_core::prelude::*;
+    use objc2::{
+        AnyThread, define_class, msg_send,
+        rc::Retained,
+        runtime::{AnyClass, AnyObject, NSObject},
+    };
+    use objc2_foundation::{NSRect, NSString};
+
+    define_class!(
+        // SAFETY: NSObject has no subclassing requirements; no `Drop`.
+        #[unsafe(super(NSObject))]
+        #[name = "AnyampSignInPopups"]
+        struct Popups;
+
+        impl Popups {
+            /// `window.open`: a web view over the one opening it.
+            #[unsafe(method_id(webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:))]
+            fn create(
+                &self,
+                opener: &AnyObject,
+                config: &AnyObject,
+                _action: &AnyObject,
+                _features: &AnyObject,
+            ) -> Option<Retained<AnyObject>> {
+                unsafe { open(self, opener, config) }
+            }
+
+            /// `window.close` in the window.
+            #[unsafe(method(webViewDidClose:))]
+            fn did_close(&self, web: &AnyObject) {
+                let _: () = unsafe { msg_send![web, removeFromSuperview] };
+            }
+        }
+    );
+
+    thread_local! {
+        /// Web views hold their delegate weakly.
+        static DELEGATE: RefCell<Option<Retained<Popups>>> = const { RefCell::new(None) };
+    }
+
+    unsafe fn open(delegate: &Popups, opener: &AnyObject, config: &AnyObject) -> Option<Retained<AnyObject>> {
+        let class = AnyClass::get(c"WKWebView")?;
+        let frame: NSRect = unsafe { msg_send![opener, bounds] };
+        let web: Option<Retained<AnyObject>> =
+            unsafe { msg_send![msg_send![class, alloc], initWithFrame: frame, configuration: config] };
+        let web = web?;
+        // Width and height follow the opener's.
+        let _: () = unsafe { msg_send![&web, setAutoresizingMask: 18usize] };
+        let _: () = unsafe { msg_send![&web, setUIDelegate: delegate] };
+        let agent = NSString::from_str(super::SAFARI);
+        let _: () = unsafe { msg_send![&web, setCustomUserAgent: &*agent] };
+        let _: () = unsafe { msg_send![opener, addSubview: &*web] };
+        log::debug!("sign-in: opened a window");
+        Some(web)
+    }
+
+    unsafe fn install(title: &str) {
+        let Some(web) = (unsafe { super::cookies::web_in(title) }) else {
+            log::warn!("sign-in: no web view for popups");
+            return;
+        };
+        let delegate = DELEGATE.with(|d| {
+            d.borrow_mut()
+                .get_or_insert_with(|| {
+                    let this = Popups::alloc().set_ivars(());
+                    unsafe { msg_send![super(this), init] }
+                })
+                .clone()
+        });
+        let _: () = unsafe { msg_send![&web, setUIDelegate: &*delegate] };
+        // Also windows opened once a page's request is back.
+        let config: Option<Retained<AnyObject>> = unsafe { msg_send![&web, configuration] };
+        let prefs: Option<Retained<AnyObject>> = config.and_then(|c| unsafe { msg_send![&c, preferences] });
+        if let Some(prefs) = prefs {
+            let _: () = unsafe { msg_send![&prefs, setJavaScriptCanOpenWindowsAutomatically: true] };
+        }
+    }
+
+    /// Lets the sign-in page in the window titled `title` open windows.
+    pub fn allow(title: String) {
+        let _ = run_on_main_thread(move || unsafe { install(&title) });
     }
 }
 

@@ -26,6 +26,7 @@ pub static WEB: super::webapp::App = super::webapp::App {
     home: "https://open.spotify.com/",
     sign_in: "https://accounts.spotify.com/login?continue=https%3A%2F%2Fopen.spotify.com%2F",
     done_prefix: "https://open.spotify.com",
+    signed_in: None,
     boot: BOOT,
     sign_out: "https://www.spotify.com/logout/",
 };

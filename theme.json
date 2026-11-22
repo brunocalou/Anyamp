@@ -52,6 +52,8 @@
       "warning": "#d97706",
       "spotify": "#1db954",
       "youtube": "#ff0033",
+      "soundcloud": "#ff5500",
+      "applemusic": "#fa243c",
       "local": "#7c3aed",
       "radio": "#ea580c"
     },
@@ -101,6 +103,8 @@
       "warning": "#fbbf24",
       "spotify": "#1ed760",
       "youtube": "#ff3355",
+      "soundcloud": "#ff7a33",
+      "applemusic": "#ff4d63",
       "local": "#a78bfa",
       "radio": "#fb923c"
     }

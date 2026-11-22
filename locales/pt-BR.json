@@ -345,6 +345,16 @@
     "add_to_playlist": "Adicionar à playlist",
     "drag": "Arraste para reordenar"
   },
+  "soundcloud": {
+    "tagline": "Busque no SoundCloud, toque suas curtidas e playlists.",
+    "playback_note": "A busca funciona na hora. Entre com sua conta do SoundCloud para ver suas curtidas, playlists e histórico. O próprio site do SoundCloud roda escondido no Anyamp e toca a música; faixas Go+ tocam a prévia de 30 segundos sem assinatura.",
+    "playback_note_web": "O SoundCloud toca no app para desktop, onde o próprio site dele roda escondido no Anyamp."
+  },
+  "applemusic": {
+    "tagline": "Busque no Apple Music, toque sua biblioteca e playlists.",
+    "playback_note": "A busca funciona na hora e toca prévias de 30 segundos. Entre com sua Conta Apple (com assinatura do Apple Music) para tocar músicas inteiras, sua biblioteca e suas playlists. O próprio player web do Apple Music roda escondido no Anyamp e toca a música.",
+    "playback_note_web": "O Apple Music toca no app para desktop, onde o próprio player web dele roda escondido no Anyamp."
+  },
   "webapp": {
     "unreachable": "O %{name} não respondeu (%{reason}). Tente de novo em instantes.",
     "desktop_only": "Entrar com sua conta funciona no app para computador.",
