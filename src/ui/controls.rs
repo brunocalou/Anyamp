@@ -90,8 +90,12 @@ pub fn segmented<T: Clone + PartialEq + 'static>(
             let _ = slide.timing(to, motion::BASE, motion::settle());
         }
     });
+    // Phones: the control spans its row, and a label too long for its
+    // share ends in an ellipsis rather than pushing past the screen.
+    let phone = move || window().width.0 < 640.0;
     view()
         .flex_row()
+        .style_with(move |s| if phone() { s.w_full() } else { s })
         .p(px(3.0))
         .rounded(move || tokens::radius_sm())
         .bg(move || tokens::muted())
@@ -119,9 +123,9 @@ pub fn segmented<T: Clone + PartialEq + 'static>(
             let label = option.label;
             nsh_base::button()
                 .flex_1()
-                .min_w(move || px(widest.get() + 24.0))
+                .min_w(move || px(if phone() { 0.0 } else { widest.get() + 24.0 }))
                 .h(px(28.0))
-                .px_3()
+                .px(move || px(if phone() { 6.0 } else { 12.0 }))
                 .flex_row()
                 .items_center()
                 .justify_center()
@@ -142,14 +146,14 @@ pub fn segmented<T: Clone + PartialEq + 'static>(
                         .flex_row()
                         .items_center()
                         .gap(px(6.0))
-                        .flex_shrink_0()
+                        .style_with(move |s| if phone() { s.flex_shrink(1.0).min_w(px(0.0)) } else { s.flex_shrink_0() })
                         .on_layout(move |b: &Bounds<Points>| {
                             if b.size.width.0 > widest.get_untracked() {
                                 widest.set(b.size.width.0);
                             }
                         })
                         .child(option.icon.map(|i| icon(i, 14.0)))
-                        .child(text(move || label()).text_size(px(12.5)).font_weight(FontWeight::MEDIUM).number_of_lines(1)),
+                        .child(text(move || label()).text_size(px(12.5)).font_weight(FontWeight::MEDIUM).number_of_lines(1).flex_shrink(1.0).min_w(px(0.0))),
                 )
         }))
 }

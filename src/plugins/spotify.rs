@@ -733,8 +733,25 @@ impl Plugin for Spotify {
             secret: false,
         }]
     }
+    /// The desktops drive its hidden web player; the web, Spotify Connect
+    /// once signed in, else its embedded player (tracks from pasted links).
     fn engine(&self) -> Engine {
-        Engine::Remote
+        if super::webapp::available() || super::status("spotify").signed_in { Engine::Remote } else { Engine::Embed }
+    }
+    fn can_play(&self) -> bool {
+        self.engine() == Engine::Embed || self.ready()
+    }
+    fn embed_url(&self, track: &Track) -> Option<String> {
+        super::embeds::spotify_url(&track.locator)
+    }
+    fn embed_origin(&self) -> Option<&'static str> {
+        (self.engine() == Engine::Embed).then_some(super::embeds::SPOTIFY_ORIGIN)
+    }
+    fn embed_messages(&self, command: super::EmbedCommand) -> (Vec<Value>, bool) {
+        super::embeds::spotify_messages(command)
+    }
+    fn embed_report(&self, message: &Value) -> Option<super::EmbedReport> {
+        super::embeds::spotify_report(message)
     }
     fn playback_note(&self) -> Option<&'static str> {
         Some(if super::webapp::available() { "spotify.playback_note" } else { "spotify.playback_note_web" })

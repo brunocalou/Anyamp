@@ -138,9 +138,14 @@ browser's Media Session does the same.
   (`src/plugins/soundcloud.rs`): its own API, called from its page with the page's client id and session, finds the
   tracks, and the page plays the stream SoundCloud's player would (MP3, or HLS; never an encrypted one). Go+ tracks
   play their 30-second preview without a subscription.
-- **On the web** a page cannot host another site's, so Spotify uses OAuth with your own app's client ID and plays
-  through Spotify Connect on one of your devices, and YouTube uses a Data API v3 key and its embedded player, shown in
-  a small video window. Apple Music and SoundCloud play in the desktop app only.
+- **On the web** a page cannot host or script another site's page, so it cannot search those sites the way the
+  desktop app does. **Paste a link** in Search instead: a Spotify track, a YouTube video or a SoundCloud track becomes
+  the same track that source's search gives (named from the provider's oEmbed answer, which needs no key), and plays in
+  the provider's own embedded player (`src/plugins/links.rs`, `src/plugins/embeds.rs`). Anyamp speaks each player's
+  message protocol to play, pause and seek, and follows its reports for the position, the length and the end. Spotify's
+  embed plays 30-second previews unless the browser is signed in to Spotify. The keys stay
+  optional, for search: Spotify with your own app's client ID (then it plays through Spotify Connect on one of your
+  devices) and YouTube with a Data API v3 key. Apple Music plays in the desktop app only.
 
 Ads and trackers are blocked in these pages (`src/blocker/`), from EasyList and EasyPrivacy, as Brave does: on macOS
 and Linux the lists are a WebKit content blocker (`assets/blocker/rules.zip`, compiled once and kept by WebKit) applied

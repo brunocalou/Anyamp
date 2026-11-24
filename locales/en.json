@@ -23,7 +23,8 @@
     "queue": "Queue",
     "history": "Recently played",
     "dj": "DJ",
-    "radio": "Radio"
+    "radio": "Radio",
+    "more": "More"
   },
   "home": {
     "morning": "Good morning",
@@ -153,14 +154,14 @@
   "search": {
     "failed": "Search failed",
     "idle_title": "Find anything",
-    "idle_body": "Type an artist, a song or an album.",
+    "idle_body": "Type an artist, a song or an album, or paste a Spotify, YouTube or SoundCloud link.",
     "liked": "Liked songs",
     "none_title": "No results",
     "none_body": "Try other words, or another source.",
     "open_sources": "Open Sources",
-    "placeholder": "Artists, songs, albums",
+    "placeholder": "Artists, songs, albums, or a link",
     "setup_title": "Set up %{name} first",
-    "setup_body": "It needs a key or a sign-in before it can search.",
+    "setup_body": "It needs a key or a sign-in before it can search. A Spotify, YouTube or SoundCloud link pasted above plays without one.",
     "subtitle": "Search your files, Spotify and YouTube."
   },
   "settings": {
@@ -222,7 +223,7 @@
     "tagline": "Search Spotify, play your liked songs.",
     "not_started": "Spotify did not start the track. Try again.",
     "no_web_player": "Spotify's player is still starting. Try again in a few seconds.",
-    "playback_note_web": "Spotify plays through Spotify Connect on one of your devices (the Spotify app on this computer, a phone, a speaker), and needs Premium. Anyamp's controls drive it."
+    "playback_note_web": "Signed in, Spotify plays through Spotify Connect on one of your devices (the Spotify app on this computer, a phone, a speaker), and needs Premium. Without signing in, tracks from links pasted in Search play in Spotify's own embedded player: 30-second previews unless this browser is signed in to Spotify."
   },
   "tracks": {
     "add_to": "Add to %{name}",
@@ -305,7 +306,7 @@
     "need_key": "Add a YouTube API key in Sources.",
     "playback_note": "Search works right away. Sign in with your Google account to see your liked videos. YouTube's own player runs hidden in Anyamp and plays the music.",
     "tagline": "Search YouTube and play music videos.",
-    "playback_note_web": "YouTube plays in its own player, shown in a small video window as YouTube requires."
+    "playback_note_web": "YouTube plays in its own player, shown in a small video window as YouTube requires. Searching needs a Data API key; links pasted in Search play without one."
   },
   "video": {
     "bars": "Bars",
@@ -348,7 +349,7 @@
   "soundcloud": {
     "tagline": "Search SoundCloud, play your likes and playlists.",
     "playback_note": "Search works right away. Sign in with your SoundCloud account to see your likes, playlists and history. SoundCloud's own site runs hidden in Anyamp and plays the music; Go+ tracks play their 30-second preview without a subscription.",
-    "playback_note_web": "SoundCloud plays in the desktop app, where its own site runs hidden in Anyamp."
+    "playback_note_web": "Paste a SoundCloud link in Search: it plays in SoundCloud's own player. Searching and your account work in the desktop app."
   },
   "applemusic": {
     "tagline": "Search Apple Music, play your library and playlists.",
@@ -531,5 +532,8 @@
     "server_error": "Radio Browser answered %{status}",
     "unreachable": "Radio Browser cannot be reached",
     "map_label": "World map of radio stations"
+  },
+  "links": {
+    "not_found": "That link doesn't lead to a track Anyamp can play."
   }
 }

@@ -34,9 +34,18 @@ fn start() -> Headless {
 }
 
 fn start_with(storage: impl IntoIterator<Item = (String, String)>) -> Headless {
+    start_at(Size::new(Points(1280.0), Points(820.0)), storage)
+}
+
+/// A phone's portrait screen (an iPhone's, or a browser at that width).
+fn phone() -> Size<Points> {
+    Size::new(Points(390.0), Points(844.0))
+}
+
+fn start_at(viewport: Size<Points>, storage: impl IntoIterator<Item = (String, String)>) -> Headless {
     let root = Root::of::<nsh_app_anyamp::App>().translations_json(&translations());
     let mut app = Headless::start(EngineConfig {
-        viewport: Size::new(Points(1280.0), Points(820.0)),
+        viewport,
         storage: Some(MemoryStorage::new(storage)),
         ..EngineConfig::new(root)
     })
@@ -222,7 +231,7 @@ fn the_queue_page_selects_and_removes() -> Result<(), String> {
 fn search_keeps_its_state_while_away() -> Result<(), String> {
     let mut app = start_with_tracks();
     app.press("label:Search")?;
-    app.type_text("label:Artists, songs, albums", "Bravo")?;
+    app.type_text("label:Artists, songs, albums, or a link", "Bravo")?;
     app.wait_for("text:Bravo")?;
     app.press("label:Library")?;
     app.press("label:Search")?;
@@ -235,7 +244,7 @@ fn search_keeps_its_state_while_away() -> Result<(), String> {
 fn a_search_result_plays_without_filling_the_queue() -> Result<(), String> {
     let mut app = start_with_tracks();
     app.press("label:Search")?;
-    app.type_text("label:Artists, songs, albums", "a")?;
+    app.type_text("label:Artists, songs, albums, or a link", "a")?;
     app.wait_for("text:Charlie")?;
     app.press("label:Charlie")?;
     app.press("label:Queue")?;
@@ -537,5 +546,172 @@ fn a_station_in_the_queue_comes_back_live_not_where_it_was() -> Result<(), Strin
     // A live stream has no place to resume and no seek slider.
     app.wait_for("label:Live")?;
     assert_eq!(app.screen().count("1:01")?, 0);
+    Ok(())
+}
+
+// Phones: a tab bar instead of the sidebar, More for the rest of the pages,
+// and a player bar that keeps room for the title.
+
+#[test]
+fn a_phone_has_tabs_instead_of_the_sidebar() -> Result<(), String> {
+    let mut app = start_at(phone(), []);
+    assert_eq!(app.screen().count("label:Show or hide the sidebar")?, 0);
+    // The tabs are the way around: no back / forward over the page.
+    assert_eq!(app.screen().count("label:Back")?, 0);
+    assert_eq!(app.screen().count("label:Forward")?, 0);
+    for tab in ["Home", "Search", "Library", "Radio", "More"] {
+        assert_eq!(app.screen().count(&format!("id:tab-bar >> role:button[{tab}]"))?, 1, "the {tab} tab");
+    }
+    app.press("id:tab-bar >> label:Library")?;
+    app.wait_for("Nothing here yet")?;
+    assert!(app.screen().selected("id:tab-bar >> label:Library")?);
+    Ok(())
+}
+
+#[test]
+fn more_reaches_every_page_without_a_tab() -> Result<(), String> {
+    let mut app = start_at(phone(), []);
+    for (row, shows) in [
+        ("Recently played", "Nothing played yet"),
+        ("Sources", "Songs and folders on this device."),
+        ("Settings", "Black iron and blood red."),
+    ] {
+        app.press("label:More")?;
+        app.wait_for("id:more-sheet")?;
+        app.press(&format!("id:more-sheet >> label:{row}"))?;
+        app.wait_for(shows)?;
+        app.wait_for_gone("id:more-sheet", std::time::Duration::from_secs(2))?;
+        // More stays lit while one of its pages shows.
+        assert!(app.screen().selected("label:More")?, "More lit on {row}");
+    }
+    // Every page without a tab is in the sheet.
+    app.press("label:More")?;
+    app.wait_for("id:more-sheet")?;
+    for row in ["Playlists", "Recently played", "Queue", "Visualizer", "DJ", "Sources", "Skins", "Settings"] {
+        assert_eq!(app.screen().count(&format!("id:more-sheet >> label:{row}"))?, 1, "{row} in More");
+    }
+    Ok(())
+}
+
+#[test]
+fn escape_closes_the_more_sheet_where_it_was() -> Result<(), String> {
+    let mut app = start_at(phone(), []);
+    app.press("label:More")?;
+    app.wait_for("id:more-sheet")?;
+    app.press_key("Escape")?;
+    app.wait_for_gone("id:more-sheet", std::time::Duration::from_secs(2))?;
+    assert!(app.screen().selected("label:Home")?);
+    Ok(())
+}
+
+#[test]
+fn a_phones_player_bar_keeps_the_transports_core() -> Result<(), String> {
+    let mut app = start_at(phone(), []);
+    app.wait_for("label:Play")?;
+    app.wait_for("label:Next")?;
+    // Shuffle, repeat and the bolt wait in Now Playing and Settings.
+    assert_eq!(app.screen().count("label:Winamp player")?, 0);
+    assert_eq!(app.screen().count("label:Shuffle")?, 0);
+    Ok(())
+}
+
+#[test]
+fn the_layout_follows_the_window_as_it_resizes() -> Result<(), String> {
+    let mut app = start();
+    app.wait_for("label:Show or hide the sidebar")?;
+    app.set_viewport(phone())?;
+    app.wait_for("label:More")?;
+    assert_eq!(app.screen().count("label:Show or hide the sidebar")?, 0);
+    app.set_viewport(Size::new(Points(1280.0), Points(820.0)))?;
+    app.wait_for("label:Show or hide the sidebar")?;
+    assert_eq!(app.screen().count("label:More")?, 0);
+    Ok(())
+}
+
+#[test]
+fn a_phones_player_bar_shows_the_track_and_opens_now_playing() -> Result<(), String> {
+    let track = serde_json::json!({ "id": "local:a", "source": "local", "title": "Pocket Song", "artist": "Band", "duration_ms": 240_000, "locator": "a" });
+    let queue = serde_json::json!({ "tracks": [track], "index": 0 });
+    let mut app = start_at(phone(), [("anyamp.player.queue".to_owned(), queue.to_string())]);
+    // The title keeps its room beside the transport.
+    app.wait_for("Pocket Song")?;
+    app.wait_for("label:Play")?;
+    // The cover opens Now Playing, where shuffle and repeat are.
+    app.press("label:Open Now Playing")?;
+    app.wait_for("label:Shuffle")?;
+    Ok(())
+}
+
+// Pasted links: a Spotify, YouTube or SoundCloud address becomes its track
+// from the provider's oEmbed answer, with no key or sign-in (the network is
+// stubbed: nothing leaves the test).
+
+fn ok_json(body: serde_json::Value) -> nsh_testing::StubResponse {
+    let mut r = nsh_testing::StubResponse::default();
+    r.status = 200;
+    r.headers = vec![("content-type".to_owned(), "application/json".to_owned())];
+    r.body = body.to_string().into_bytes();
+    r
+}
+
+fn start_with_oembeds() -> Headless {
+    let mut not_found = nsh_testing::StubResponse::default();
+    not_found.status = 404;
+    not_found.body = b"Not Found".to_vec();
+    let network = nsh_testing::StubNetwork::new([
+        (
+            "GET https://open.spotify.com/oembed?url=*4uLU6hMCjMI75M1A2tKUQC".to_owned(),
+            ok_json(serde_json::json!({ "title": "Never Gonna Give You Up", "thumbnail_url": "https://i.scdn.co/cover.jpg" })),
+        ),
+        (
+            "GET https://soundcloud.com/oembed?format=json&url=*flickermood".to_owned(),
+            ok_json(serde_json::json!({
+                "title": "Flickermood by Forss",
+                "author_name": "Forss",
+                "html": "<iframe src=\"https://w.soundcloud.com/player/?url=https%3A%2F%2Fapi.soundcloud.com%2Ftracks%2F293\"></iframe>",
+            })),
+        ),
+        ("GET https://www.youtube.com/oembed?*".to_owned(), not_found),
+    ]);
+    let root = Root::of::<nsh_app_anyamp::App>().translations_json(&translations());
+    let mut app = Headless::start(EngineConfig {
+        viewport: Size::new(Points(1280.0), Points(820.0)),
+        storage: Some(MemoryStorage::new([])),
+        network: Some(std::sync::Arc::new(network)),
+        ..EngineConfig::new(root)
+    })
+    .unwrap();
+    app.wait_for("All your music. Every source. One player.").unwrap();
+    app.press("label:Search").unwrap();
+    app
+}
+
+#[test]
+fn a_pasted_spotify_link_becomes_its_track_with_no_sign_in() -> Result<(), String> {
+    let mut app = start_with_oembeds();
+    // Spotify is not set up: it cannot search.
+    app.press("role:tab[Spotify]")?;
+    app.wait_for("Set up Spotify first")?;
+    // A link needs no setup.
+    app.type_text("text:Artists, songs, albums, or a link", "https://open.spotify.com/intl-pt/track/4uLU6hMCjMI75M1A2tKUQC?si=x")?;
+    app.wait_for("Never Gonna Give You Up")?;
+    assert!(!app.shows("Set up Spotify first"));
+    Ok(())
+}
+
+#[test]
+fn a_pasted_soundcloud_link_names_title_and_artist() -> Result<(), String> {
+    let mut app = start_with_oembeds();
+    app.type_text("text:Artists, songs, albums, or a link", "https://soundcloud.com/forss/flickermood")?;
+    app.wait_for("Flickermood")?;
+    app.wait_for("Forss")?;
+    Ok(())
+}
+
+#[test]
+fn a_link_to_nothing_says_so() -> Result<(), String> {
+    let mut app = start_with_oembeds();
+    app.type_text("text:Artists, songs, albums, or a link", "https://youtu.be/aaaaaaaaaaa")?;
+    app.wait_for("That link doesn't lead to a track Anyamp can play.")?;
     Ok(())
 }

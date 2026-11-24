@@ -708,10 +708,25 @@ impl Plugin for YouTube {
         })
     }
     fn embed_url(&self, track: &Track) -> Option<String> {
-        Some(format!(
-            "https://www.youtube.com/embed/{}?autoplay=1&enablejsapi=1&playsinline=1&rel=0&modestbranding=1&iv_load_policy=3",
-            track.locator
-        ))
+        #[cfg(target_arch = "wasm32")]
+        let origin = crate::web::page_origin();
+        #[cfg(not(target_arch = "wasm32"))]
+        let origin: Option<String> = None;
+        Some(super::embeds::youtube_url(&track.locator, origin.as_deref()))
+    }
+    /// Its embedded player plays any video, with no key (searching needs
+    /// one on the web).
+    fn can_play(&self) -> bool {
+        true
+    }
+    fn embed_origin(&self) -> Option<&'static str> {
+        (!webapp::available()).then_some(super::embeds::YOUTUBE_ORIGIN)
+    }
+    fn embed_messages(&self, command: super::EmbedCommand) -> (Vec<Value>, bool) {
+        super::embeds::youtube_messages(command)
+    }
+    fn embed_report(&self, message: &Value) -> Option<super::EmbedReport> {
+        super::embeds::youtube_report(message)
     }
     fn embed_script(&self) -> Option<&'static str> {
         Some(SCRIPT)

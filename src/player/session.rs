@@ -59,7 +59,7 @@ pub(crate) async fn run(track: Track, session: u64) {
         super::report_error(t!("player.unknown_source", source = track.source));
         return;
     };
-    if !plugin.ready() {
+    if !plugin.can_play() {
         super::report_error(t!("player.plugin_not_ready", name = plugin.name()));
         return;
     }
@@ -179,6 +179,10 @@ async fn embedded(plugin: &'static dyn Plugin, track: Track, session: u64) {
     let Some(url) = plugin.embed_url(&track) else {
         return super::report_error(t!("player.cannot_play"));
     };
+    #[cfg(target_arch = "wasm32")]
+    if let Some(origin) = plugin.embed_origin() {
+        return embedded_web(plugin, url, session, origin, track.duration_ms).await;
+    }
     super::set_embed(Some(Embed { url, script: plugin.embed_script(), session }));
     let started = now_ms();
     let mut last = now_ms();
@@ -217,6 +221,101 @@ async fn embedded(plugin: &'static dyn Plugin, track: Track, session: u64) {
                 let position = super::position_untracked() + (now - last);
                 super::report_position(position, None);
                 if super::duration_untracked().is_some_and(|d| position >= d) {
+                    super::report_ended();
+                    return;
+                }
+            }
+        }
+        last = now;
+    }
+}
+
+/// The web: the provider's player in an iframe, spoken to in its own
+/// protocol ([`Plugin::embed_messages`]), its reports read from the
+/// messages it sends the page. Until it reports (a player that never does,
+/// or a page that blocked it), the session keeps time as it autoplays.
+#[cfg(target_arch = "wasm32")]
+async fn embedded_web(plugin: &'static dyn Plugin, url: String, session: u64, origin: &'static str, known: Option<u64>) {
+    use plugins::EmbedCommand;
+
+    crate::web::embed_listen();
+    // What a player before it said is not this one's.
+    let _ = crate::web::embed_take(origin);
+    super::set_embed(Some(Embed { url, script: None, session }));
+    let send = |command: EmbedCommand| {
+        let (messages, objects) = plugin.embed_messages(command);
+        for m in messages {
+            crate::web::embed_post(origin, &m.to_string(), objects);
+        }
+    };
+    let started = now_ms();
+    let mut last = started;
+    let mut last_hello = 0;
+    let mut heard = false;
+    let mut duration = known;
+    loop {
+        let command = command_or(Duration::from_millis(250)).await;
+        match command {
+            Some(Command::Pause) => {
+                send(EmbedCommand::Pause);
+                super::report_status(Status::Paused);
+            }
+            Some(Command::Resume) => {
+                send(EmbedCommand::Resume);
+                super::report_status(Status::Playing);
+            }
+            Some(Command::Seek(ms)) => {
+                send(EmbedCommand::Seek(ms));
+                super::report_position(ms, duration);
+            }
+            Some(Command::Volume(v)) => send(EmbedCommand::Volume(v)),
+            None => {}
+        }
+        let now = now_ms();
+        for text in crate::web::embed_take(origin) {
+            let Ok(message) = serde_json::from_str::<serde_json::Value>(&text) else { continue };
+            let Some(report) = plugin.embed_report(&message) else { continue };
+            heard = true;
+            if report.ready {
+                // Listen, then play (a player that autoplays takes it as is).
+                send(EmbedCommand::Hello);
+                send(EmbedCommand::Play);
+            }
+            if report.duration_ms.is_some() {
+                duration = report.duration_ms;
+            }
+            if let Some(position) = report.position_ms {
+                super::report_position(position, duration);
+            } else if report.duration_ms.is_some() {
+                super::report_position(super::position_untracked(), duration);
+            }
+            if report.ended {
+                super::report_ended();
+                return;
+            }
+            match report.playing {
+                Some(true) if super::status_untracked() != Status::Playing => super::report_status(Status::Playing),
+                Some(false) if super::status_untracked() == Status::Playing => super::report_status(Status::Paused),
+                _ => {}
+            }
+        }
+        // Until it plays, greet it and ask it to, once a second: some
+        // players wait to be asked (YouTube's), some never say they are
+        // ready (Spotify's, at times), and none autoplays everywhere.
+        if super::status_untracked() == Status::Loading && now - last_hello >= 1000 && now - started < 15_000 {
+            last_hello = now;
+            send(EmbedCommand::Hello);
+            send(EmbedCommand::Play);
+        }
+        if !heard {
+            let status = super::status_untracked();
+            if status == Status::Loading && now - started > 6000 {
+                super::report_status(Status::Playing);
+            }
+            if status == Status::Playing {
+                let position = super::position_untracked() + (now - last);
+                super::report_position(position, duration);
+                if duration.is_some_and(|d| position >= d) {
                     super::report_ended();
                     return;
                 }

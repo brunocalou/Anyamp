@@ -82,6 +82,25 @@ pub fn page() -> impl IntoElement {
             return;
         }
         searched.replace(Some(key));
+        // A pasted link names its track: no search, no key (its source's
+        // embedded player plays it).
+        if !liked && let Some(link) = plugins::links::parse(&q) {
+            let mine = generation.with(|g| {
+                *g += 1;
+                *g
+            });
+            results.set(Results::Loading);
+            crate::ui::root::spawn_task(async move {
+                let answer = match plugins::links::resolve(link).await {
+                    Ok(track) => Results::Done(vec![track]),
+                    Err(e) => Results::Failed(e),
+                };
+                if generation.get() == mine {
+                    results.set(answer);
+                }
+            });
+            return;
+        }
         if !untracked(|| plugin.ready()) {
             results.set(Results::Idle);
             return;
@@ -156,11 +175,12 @@ pub fn page() -> impl IntoElement {
                 })),
         )
         .child(text_field(query, t!("search.placeholder"), false, Some(Icon::Search)).max_w(px(560.0)));
+    let is_link = computed(move || plugins::links::parse(&query.get()).is_some());
     with_list(
         header,
         dynamic(move || {
             let plugin = plugins::by_id(&source.get());
-            let ready = plugin.is_some_and(|p| p.ready());
+            let ready = (is_link.get() && !liked.get()) || plugin.is_some_and(|p| p.ready());
             let state = results.get();
             untracked(move || match (ready, state) {
                 (false, _) => empty_state(

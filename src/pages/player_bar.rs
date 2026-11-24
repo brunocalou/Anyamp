@@ -59,21 +59,31 @@ pub fn play_button(size: f32) -> impl IntoElement {
 
 /// Previous, play, next, with shuffle and repeat around them.
 pub fn transport(size: f32) -> View {
+    transport_with(size, || true)
+}
+
+/// The transport, with shuffle and repeat only while `full` (a phone's
+/// bar leaves them to Now Playing, to keep room for the title).
+fn transport_with(size: f32, full: impl Fn() -> bool + Copy + 'static) -> View {
     view()
         .flex_row()
         .items_center()
         .gap_2()
-        .child(toggle_icon_button(|| Icon::Shuffle, player::shuffle, t!("player.shuffle"), Size::Md, player::toggle_shuffle))
+        .child(when(full, || {
+            toggle_icon_button(|| Icon::Shuffle, player::shuffle, t!("player.shuffle"), Size::Md, player::toggle_shuffle)
+        }))
         .child(icon_button(Icon::Prev, t!("player.previous"), Variant::Ghost, Size::Md, player::previous))
         .child(play_button(size))
         .child(icon_button(Icon::Next, t!("player.next"), Variant::Ghost, Size::Md, player::next))
-        .child(toggle_icon_button(
-            || if player::repeat() == Repeat::One { Icon::RepeatOne } else { Icon::Repeat },
-            || player::repeat() != Repeat::Off,
-            t!("player.repeat"),
-            Size::Md,
-            player::cycle_repeat,
-        ))
+        .child(when(full, || {
+            toggle_icon_button(
+                || if player::repeat() == Repeat::One { Icon::RepeatOne } else { Icon::Repeat },
+                || player::repeat() != Repeat::Off,
+                t!("player.repeat"),
+                Size::Md,
+                player::cycle_repeat,
+            )
+        }))
 }
 
 /// Elapsed, the seek slider, and the length.
@@ -185,12 +195,14 @@ pub fn volume_row(width: f32) -> View {
 pub fn player_bar() -> impl IntoElement {
     let has_track = move || player::current().is_some();
     let wide = computed(|| window().width.0 > 760.0);
+    // Phones: a shorter bar, the title first, and the transport's core.
+    let phone = computed(|| window().width.0 < 640.0);
     view()
-        .h(px(88.0))
+        .h(move || px(if phone.get() { 72.0 } else { 88.0 }))
         .flex_row()
         .items_center()
-        .gap_4()
-        .px_4()
+        .gap(move || px(if phone.get() { 8.0 } else { 16.0 }))
+        .px(move || px(if phone.get() { 8.0 } else { 16.0 }))
         .bg(move || tokens::player())
         .border_t_1()
         .border_color(move || tokens::border())
@@ -215,7 +227,10 @@ pub fn player_bar() -> impl IntoElement {
                     view()
                         .element_ref(&shell::bar_cover())
                         .bind_opacity(&shell::bar_cover_shown())
-                        .child(artwork(move || player::current().and_then(|t| t.artwork), 52.0, 10.0).shadow_md()),
+                        .child(dynamic(move || {
+                            let size = if phone.get() { 44.0 } else { 52.0 };
+                            untracked(move || artwork(move || player::current().and_then(|t| t.artwork), size, 10.0).shadow_md().into_element())
+                        })),
                 )
                 .child(
                     view()
@@ -241,29 +256,35 @@ pub fn player_bar() -> impl IntoElement {
         )
         .child(
             view()
-                .flex_1()
+                // Phones: as wide as the buttons; else a third of the bar.
+                .style_with(move |s| if phone.get() { s.flex_none() } else { s.flex_1() })
                 .max_w(px(620.0))
                 .items_center()
                 .gap(px(4.0))
-                .child(transport(42.0))
+                .child(transport_with(42.0, move || !phone.get()))
                 .child(when(move || wide.get(), progress_row)),
         )
         .child(
             view()
-                .flex_1()
+                .style_with(move |s| if phone.get() { s.flex_none() } else { s.flex_1() })
                 .flex_row()
                 .items_center()
                 .justify_end()
                 .gap_2()
                 .child(when(move || wide.get(), || volume_row(150.0)))
-                .child(toggle_icon_button(
-                    || Icon::Bolt,
-                    || settings::get(|s| s.player_mode == PlayerMode::Winamp),
-                    t!("player.winamp_player"),
-                    Size::Md,
-                    shell::toggle_player_mode,
-                ))
-                .child(icon_button(Icon::Expand, t!("player.open_now_playing"), Variant::Ghost, Size::Md, || shell::set_now_playing(true))),
+                // Phones switch players in Settings and Skins.
+                .child(when(move || !phone.get(), || {
+                    toggle_icon_button(
+                        || Icon::Bolt,
+                        || settings::get(|s| s.player_mode == PlayerMode::Winamp),
+                        t!("player.winamp_player"),
+                        Size::Md,
+                        shell::toggle_player_mode,
+                    )
+                }))
+                .child(when(move || !phone.get(), || {
+                    icon_button(Icon::Expand, t!("player.open_now_playing"), Variant::Ghost, Size::Md, || shell::set_now_playing(true))
+                })),
         )
         .child(
             // The track's progress along the bar's top edge on narrow windows.

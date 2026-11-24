@@ -104,13 +104,12 @@ pub fn page() -> impl IntoElement {
         Segment { value: Tab::Explore, label: Box::new(|| t!("radio.explore")), icon: Some(Icon::Globe) },
         Segment { value: Tab::Saved, label: Box::new(|| t!("radio.saved")), icon: Some(Icon::Heart) },
     ];
-    let g = super::gutter();
     view()
         .flex_1()
         .min_h(px(0.0))
         .child(
             view()
-                .px(px(g))
+                .px(move || px(super::gutter()))
                 .pt_safe_area_plus(px(28.0))
                 .pb_4()
                 .gap_4()
@@ -124,7 +123,7 @@ pub fn page() -> impl IntoElement {
                 })),
         )
         .child(
-            view().flex_1().min_h(px(0.0)).px(px(g)).pb(px(g)).child(dynamic(move || match st.tab.get() {
+            view().flex_1().min_h(px(0.0)).px(move || px(super::gutter())).pb(move || px(super::gutter())).child(dynamic(move || match st.tab.get() {
                 Tab::Explore => untracked(move || explore(st).into_element()),
                 Tab::Saved => untracked(move || saved_list().into_element()),
             })),

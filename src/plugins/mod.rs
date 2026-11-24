@@ -13,7 +13,11 @@
 //! storage. To add a provider, implement [`Plugin`] and list it in [`all`].
 
 mod applemusic;
+// The web build speaks these (the desktops run a bridge in the page).
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+mod embeds;
 mod http;
+pub mod links;
 mod local;
 mod oauth;
 mod radio;
@@ -92,6 +96,35 @@ pub struct RemoteState {
     pub duration_ms: Option<u64>,
     /// The device finished the track (it plays something else, or stopped
     /// at the end).
+    pub ended: bool,
+}
+
+/// What the app asks of a provider's embedded player on the web, where it
+/// cannot run a script in the player's page and speaks the player's own
+/// message protocol instead.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum EmbedCommand {
+    /// Asks the player to report (sent until it does, and again once it is
+    /// ready).
+    Hello,
+    Play,
+    Pause,
+    Resume,
+    Seek(u64),
+    Volume(f32),
+}
+
+/// What an embedded player said, as far as the app follows it.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct EmbedReport {
+    /// It loaded and takes commands now.
+    pub ready: bool,
+    pub playing: Option<bool>,
+    pub position_ms: Option<u64>,
+    pub duration_ms: Option<u64>,
+    /// The track finished.
     pub ended: bool,
 }
 
@@ -197,6 +230,12 @@ pub trait Plugin: Sync {
         }
     }
     fn search(&self, query: String) -> LocalFuture<Result<Vec<Track>, String>>;
+    /// Whether its tracks (found before, or from a pasted link) play now:
+    /// where it plays in its embedded player, they do with no key or
+    /// sign-in, though searching needs them.
+    fn can_play(&self) -> bool {
+        self.ready()
+    }
     /// The user's own tracks at the provider (liked songs), if it has any.
     fn library(&self) -> Option<LocalFuture<Result<Vec<Track>, String>>> {
         None
@@ -261,6 +300,25 @@ pub trait Plugin: Sync {
     }
     /// [`Engine::Embed`]: a script run in that page after it loads.
     fn embed_script(&self) -> Option<&'static str> {
+        None
+    }
+    /// [`Engine::Embed`] on the web: the embedded player's origin, whose
+    /// messages to the app are its reports. `None`: it reports through the
+    /// desktops' bridge (a script the app runs in its page).
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    fn embed_origin(&self) -> Option<&'static str> {
+        None
+    }
+    /// The messages (JSON) that carry `command` to its embedded player, and
+    /// whether they go as objects (else as JSON text).
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    fn embed_messages(&self, _command: EmbedCommand) -> (Vec<serde_json::Value>, bool) {
+        (Vec::new(), false)
+    }
+    /// What a message from its embedded player says, if it is one the app
+    /// follows.
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    fn embed_report(&self, _message: &serde_json::Value) -> Option<EmbedReport> {
         None
     }
     /// Opens what it needs early (a web app's hidden page).

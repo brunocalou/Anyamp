@@ -25,23 +25,22 @@ pub mod winamp;
 
 use nsh_core::prelude::*;
 
-/// A page's padding: generous on wide windows, tighter on phones.
+/// A page's padding: generous on wide windows, tighter on phones (tracked:
+/// read it in a binding so the padding follows the window as it resizes).
 pub fn gutter() -> f32 {
     if window().width.0 < 640.0 { 16.0 } else { 32.0 }
 }
 
 /// A scrolling page of sections.
 pub fn scrolling(content: View) -> impl IntoElement {
-    let g = gutter();
-    scroll().flex_1().child(content.px(px(g)).pt(px(28.0)).pb(px(40.0)).gap(px(28.0)).pt_safe_area_plus(px(20.0)))
+    scroll().flex_1().child(content.px(move || px(gutter())).pt(px(28.0)).pb(px(40.0)).gap(px(28.0)).pt_safe_area_plus(px(20.0)))
 }
 
 /// A page whose list scrolls under a fixed header.
 pub fn with_list(header: impl IntoElement, list: impl IntoElement) -> View {
-    let g = gutter();
     view()
         .flex_1()
         .min_h(px(0.0))
-        .child(view().px(px(g)).pt_safe_area_plus(px(28.0)).pb_3().gap_4().child(header))
-        .child(view().flex_1().min_h(px(0.0)).px(px(g - 12.0)).child(list))
+        .child(view().px(move || px(gutter())).pt_safe_area_plus(px(28.0)).pb_3().gap_4().child(header))
+        .child(view().flex_1().min_h(px(0.0)).px(move || px(gutter() - 12.0)).child(list))
 }

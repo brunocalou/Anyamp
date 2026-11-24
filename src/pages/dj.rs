@@ -629,12 +629,11 @@ pub fn page() -> impl IntoElement {
     // A press on the stage: the arm's head, the record, or nothing.
     let grab = signal(0_u8);
     let pointer_angle = move |g: &Geo, x: f32, y: f32| (y - g.cy).atan2(x - g.cx);
-    let g = super::gutter();
     view()
         .flex_1()
         .child(
             view()
-                .px(px(g))
+                .px(move || px(super::gutter()))
                 .pt(px(28.0))
                 .h(px(STAGE_TOP - 12.0))
                 .justify_end()
@@ -645,10 +644,10 @@ pub fn page() -> impl IntoElement {
         .child(
             view()
                 .absolute()
-                .left(px(g))
-                .right(px(g))
+                .left(move || px(super::gutter()))
+                .right(move || px(super::gutter()))
                 .top(px(STAGE_TOP))
-                .bottom(px(g))
+                .bottom(move || px(super::gutter()))
                 .rounded(move || tokens::radius_xl())
                 .overflow_hidden()
                 .bg_linear_to_b()

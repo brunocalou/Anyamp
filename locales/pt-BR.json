@@ -23,7 +23,8 @@
     "queue": "Fila",
     "history": "Tocadas recentemente",
     "dj": "DJ",
-    "radio": "Rádio"
+    "radio": "Rádio",
+    "more": "Mais"
   },
   "home": {
     "morning": "Bom dia",
@@ -153,14 +154,14 @@
   "search": {
     "failed": "A busca falhou",
     "idle_title": "Encontre qualquer coisa",
-    "idle_body": "Digite um artista, uma música ou um álbum.",
+    "idle_body": "Digite um artista, uma música ou um álbum, ou cole um link do Spotify, do YouTube ou do SoundCloud.",
     "liked": "Músicas curtidas",
     "none_title": "Nenhum resultado",
     "none_body": "Tente outras palavras ou outra fonte.",
     "open_sources": "Abrir Fontes",
-    "placeholder": "Artistas, músicas, álbuns",
+    "placeholder": "Artistas, músicas, álbuns ou um link",
     "setup_title": "Configure o %{name} primeiro",
-    "setup_body": "Ele precisa de uma chave ou de um login para buscar.",
+    "setup_body": "Ele precisa de uma chave ou de um login para buscar. Um link do Spotify, do YouTube ou do SoundCloud colado acima toca sem isso.",
     "subtitle": "Busque nos seus arquivos, no Spotify e no YouTube."
   },
   "settings": {
@@ -222,7 +223,7 @@
     "tagline": "Busque no Spotify, toque suas músicas curtidas.",
     "not_started": "O Spotify não iniciou a música. Tente de novo.",
     "no_web_player": "O player do Spotify ainda está iniciando. Tente de novo em alguns segundos.",
-    "playback_note_web": "O Spotify toca pelo Spotify Connect em um dos seus dispositivos (o app do Spotify neste computador, um celular, uma caixa de som) e exige Premium. Os controles do Anyamp comandam a reprodução."
+    "playback_note_web": "Com login, o Spotify toca pelo Spotify Connect em um dos seus dispositivos (o app do Spotify neste computador, um celular, uma caixa de som) e exige Premium. Sem login, faixas de links colados na Busca tocam no próprio player incorporado do Spotify: prévias de 30 segundos, a menos que este navegador esteja logado no Spotify."
   },
   "tracks": {
     "add_to": "Adicionar a %{name}",
@@ -305,7 +306,7 @@
     "need_key": "Adicione uma chave de API do YouTube em Fontes.",
     "playback_note": "A busca funciona na hora. Entre com sua conta Google para ver seus vídeos curtidos. O próprio player do YouTube roda escondido no Anyamp e toca a música.",
     "tagline": "Busque no YouTube e toque videoclipes.",
-    "playback_note_web": "O YouTube toca no próprio player, mostrado numa pequena janela de vídeo, como o YouTube exige."
+    "playback_note_web": "O YouTube toca no próprio player, mostrado numa pequena janela de vídeo, como o YouTube exige. A busca precisa de uma chave da Data API; links colados na Busca tocam sem ela."
   },
   "video": {
     "bars": "Barras",
@@ -348,7 +349,7 @@
   "soundcloud": {
     "tagline": "Busque no SoundCloud, toque suas curtidas e playlists.",
     "playback_note": "A busca funciona na hora. Entre com sua conta do SoundCloud para ver suas curtidas, playlists e histórico. O próprio site do SoundCloud roda escondido no Anyamp e toca a música; faixas Go+ tocam a prévia de 30 segundos sem assinatura.",
-    "playback_note_web": "O SoundCloud toca no app para desktop, onde o próprio site dele roda escondido no Anyamp."
+    "playback_note_web": "Cole um link do SoundCloud na Busca: ele toca no próprio player do SoundCloud. A busca e a sua conta funcionam no app para desktop."
   },
   "applemusic": {
     "tagline": "Busque no Apple Music, toque sua biblioteca e playlists.",
@@ -531,5 +532,8 @@
     "server_error": "O Radio Browser respondeu %{status}",
     "unreachable": "Não foi possível alcançar o Radio Browser",
     "map_label": "Mapa-múndi das estações de rádio"
+  },
+  "links": {
+    "not_found": "Esse link não leva a uma faixa que o Anyamp consiga tocar."
   }
 }

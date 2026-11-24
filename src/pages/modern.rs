@@ -75,6 +75,10 @@ struct Look {
     children: Vec<ObjId>,
     interactive: bool,
     drag: bool,
+    /// The skin lets the pointer move the window by it (`move`), whether
+    /// or not it also takes presses (a title bar that shades on a double
+    /// click).
+    movable: bool,
     ghost: bool,
     clip: bool,
     /// Where it takes the pointer, when not its whole box (its image's
@@ -93,6 +97,7 @@ impl PartialEq for Look {
             && self.children == o.children
             && self.interactive == o.interactive
             && self.drag == o.drag
+            && self.movable == o.movable
             && self.ghost == o.ghost
             && self.hit == o.hit
     }
@@ -111,6 +116,7 @@ impl Default for Look {
             children: Vec::new(),
             interactive: false,
             drag: false,
+            movable: false,
             ghost: true,
             clip: false,
             hit: None,
@@ -137,6 +143,13 @@ struct State {
     skin_id: String,
     /// Font ids → the family their registered TrueType data took.
     families: HashMap<String, String>,
+    /// The player's owner: the looks' signals live under it, as long as
+    /// the engine, whichever view first asked for them.
+    owner: Owner,
+    /// On the web, where each window was dragged to, by window: kept as
+    /// its layout changes (shade and back).
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    pans: HashMap<String, Pan>,
 }
 
 thread_local! {
@@ -217,6 +230,7 @@ impl State {
             children: g.children.clone(),
             interactive: false,
             drag: false,
+            movable: false,
             ghost: g.flag("ghost", false),
             clip: matches!(tag, Tag::Group | Tag::Layout),
             hit: None,
@@ -232,6 +246,7 @@ impl State {
             || matches!(tag, Tag::Button | Tag::Toggle | Tag::NStates | Tag::Slider | Tag::Vis)
             || (tag == Tag::Text && g.get("display").eq_ignore_ascii_case("time"));
         look.drag = movable && !look.interactive;
+        look.movable = movable;
         let (w, h) = (g.rect[2], g.rect[3]);
         let rev = g.rev;
         match tag {
@@ -528,12 +543,14 @@ fn flush() {
         return;
     };
     for (sig, look) in updates {
-        if sig.with_untracked(|l| *l != look) {
+        // A look whose player is gone (the skin was switched off as this
+        // ran) is left alone.
+        if untracked(|| sig.try_get()).is_some_and(|l| l != look) {
             sig.set(look);
         }
     }
     if let Some((sig, w)) = windows
-        && sig.with_untracked(|old| *old != w)
+        && untracked(|| sig.try_get()).is_some_and(|old| old != w)
     {
         sig.set(w);
     }
@@ -664,14 +681,48 @@ fn look_of(id: ObjId) -> Signal<Look> {
     if let Some(sig) = STATE.with(|s| s.borrow().as_ref().and_then(|st| st.looks.get(&id).copied())) {
         return sig;
     }
-    let look = STATE.with(|s| s.borrow_mut().as_mut().map(|st| st.look(id))).unwrap_or_default();
-    let sig = signal_with(look, SignalEquals::Never);
+    let (look, owner) = STATE
+        .with(|s| s.borrow_mut().as_mut().map(|st| (st.look(id), Some(st.owner))))
+        .unwrap_or_default();
+    // Made under the player, not the view asking: a layout or window that
+    // goes away would otherwise take the signal with it while the engine
+    // still updates it.
+    let make = move || signal_with(look, SignalEquals::Never);
+    let sig = match owner {
+        Some(owner) => owner.run(make),
+        None => make(),
+    };
     STATE.with(|s| {
         if let Some(st) = s.borrow_mut().as_mut() {
             st.looks.insert(id, sig);
         }
     });
     sig
+}
+
+/// On the web, the offset a skin window's drag areas pan it by (the
+/// desktops move the window itself).
+#[derive(Clone, Copy)]
+struct Pan(AnimatedValue, AnimatedValue);
+
+/// `v` as an area that moves its window: the system's window drag on the
+/// desktops; on the web, a pan of the window over the page.
+fn drag_area(v: View) -> View {
+    match use_context::<Pan>() {
+        Some(Pan(x, y)) => v.pan_values(Some(&x), Some(&y)).cursor(Cursor::Grab),
+        None => v.window_drag(true),
+    }
+}
+
+/// On the web, a widget that takes presses and also moves its window (a
+/// title bar that shades on a double click) pans it once the pointer moves;
+/// a press or a double click stays the widget's. The desktops leave it as
+/// it is: a system window drag would take its presses.
+fn pans_too(v: View) -> View {
+    match use_context::<Pan>() {
+        Some(Pan(x, y)) => v.pan_values(Some(&x), Some(&y)),
+        None => v,
+    }
 }
 
 fn rgba_color(c: [u8; 4]) -> nsh_core::color::Rgba {
@@ -730,7 +781,8 @@ fn object(id: ObjId, focused: Signal<bool>) -> View {
     let opacity = move || {
         look.with(|l| l.alpha * if focused.get() { l.active_alpha } else { l.inactive_alpha })
     };
-    let (interactive, drag, ghost, clip, hit) = look.with_untracked(|l| (l.interactive, l.drag, l.ghost, l.clip, l.hit.clone()));
+    let (interactive, drag, movable, ghost, clip, hit) =
+        look.with_untracked(|l| (l.interactive, l.drag, l.movable, l.ghost, l.clip, l.hit.clone()));
     let mut v = view()
         .absolute()
         .left(move || px(x()))
@@ -760,7 +812,7 @@ fn object(id: ObjId, focused: Signal<bool>) -> View {
             let mut areas = view().absolute().inset_0().pointer_events(PointerEvents::BoxNone);
             for r in rects.iter() {
                 let area = view().absolute().left(px(r[0] as f32)).top(px(r[1] as f32)).w(px(r[2] as f32)).h(px(r[3] as f32));
-                areas = areas.child(if drag { area.window_drag(true) } else { area });
+                areas = areas.child(if drag { drag_area(area) } else { area });
             }
             areas.into_element()
         }));
@@ -777,12 +829,16 @@ fn object(id: ObjId, focused: Signal<bool>) -> View {
         // A group without a background holds the pointer nowhere itself.
         let image = look.with_untracked(|l| matches!(l.content, Content::Image(_)));
         return if drag && (image || !clip) {
-            v.window_drag(true)
+            drag_area(v)
         } else {
             v.pointer_events(PointerEvents::BoxNone)
         };
     }
     let is_slider = STATE.with(|s| s.borrow().as_ref().and_then(|st| st.engine.gui(id).map(|g| g.tag == Tag::Slider))).unwrap_or(false);
+    // A slider's drag is its own; anything else movable can move the window.
+    if movable && !is_slider {
+        v = pans_too(v);
+    }
     v = v
         .window_drag(false)
         .on_mouse_enter(move |_: &MouseEvent| {
@@ -1009,7 +1065,17 @@ fn start(skin: &Rc<ModernSkin>) {
     engine.player = untracked(player_state);
     let windows = signal(Vec::new());
     STATE.with(|s| {
-        *s.borrow_mut() = Some(State { engine, looks: HashMap::new(), images: HashMap::new(), masks: HashMap::new(), windows, skin_id: skin.id.clone(), families: HashMap::new() });
+        *s.borrow_mut() = Some(State {
+            engine,
+            looks: HashMap::new(),
+            images: HashMap::new(),
+            masks: HashMap::new(),
+            windows,
+            skin_id: skin.id.clone(),
+            families: HashMap::new(),
+            owner: Owner::current(),
+            pans: HashMap::new(),
+        });
     });
     with(|e| {
         e.now = nsh_core::time::unix_ms();
@@ -1170,13 +1236,40 @@ fn skin_window(win: Win, _index: ReadSignal<usize>) -> impl IntoElement {
         })
 }
 
-/// On the web: the windows side by side in the page's corner.
+/// Window `key`'s offset over the page (made on first use, under the
+/// player, so a layout change keeps it).
+#[cfg(target_arch = "wasm32")]
+fn window_pan(key: &str) -> Pan {
+    if let Some(pan) = STATE.with(|s| s.borrow().as_ref().and_then(|st| st.pans.get(key).copied())) {
+        return pan;
+    }
+    let owner = STATE.with(|s| s.borrow().as_ref().map(|st| st.owner));
+    let make = || Pan(animated_value(0.0), animated_value(0.0));
+    let pan = match owner {
+        Some(owner) => owner.run(make),
+        None => make(),
+    };
+    STATE.with(|s| {
+        if let Some(st) = s.borrow_mut().as_mut() {
+            st.pans.insert(key.to_owned(), pan);
+        }
+    });
+    pan
+}
+
+/// On the web: the windows over the page, from its corner, each dragged
+/// by its title bars (its drag areas) as on the desktops, by mouse or
+/// finger.
 #[cfg(target_arch = "wasm32")]
 fn skin_window(win: Win, index: ReadSignal<usize>) -> impl IntoElement {
     let focused = signal(true);
+    let Pan(x, y) = window_pan(&win.key);
+    provide_context(Pan(x, y));
     view()
         .absolute()
         .right(move || px(28.0 + index.get() as f32 * 12.0))
         .bottom(move || px(28.0 + index.get() as f32 * 12.0))
+        .bind_translate_x(&x)
+        .bind_translate_y(&y)
         .child(layout_root(&win, focused))
 }

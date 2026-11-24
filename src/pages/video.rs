@@ -274,13 +274,12 @@ pub fn page() -> impl IntoElement {
     let stage_size = signal((0.0_f32, 0.0_f32));
     let showing_video = move || player::video().is_some() || player::embed().is_some();
     let idle = move || player::current().is_none() || player::status() == Status::Idle;
-    let g = super::gutter();
     let energies = Energies::follow(frame);
     view()
         .flex_1()
         .child(
             view()
-                .px(px(g))
+                .px(move || px(super::gutter()))
                 .pt(px(28.0))
                 .h(px(STAGE_TOP - 12.0))
                 .flex_row()
@@ -305,10 +304,10 @@ pub fn page() -> impl IntoElement {
         .child(
             view()
                 .absolute()
-                .left(px(g))
-                .right(px(g))
+                .left(move || px(super::gutter()))
+                .right(move || px(super::gutter()))
                 .top(px(STAGE_TOP))
-                .bottom(px(g))
+                .bottom(move || px(super::gutter()))
                 .rounded(move || tokens::radius_xl())
                 .overflow_hidden()
                 .bg(black())

@@ -171,6 +171,56 @@ const api = {
     }
   },
   audioWaveform() { const a = api.audio(); a.an.getByteTimeDomainData(a.time); return a.time; },
+  // Providers' embedded players (YouTube, Spotify, SoundCloud): NSH's web
+  // views are iframes with no `allow`, so these get autoplay and DRM as
+  // their own embed codes ask, and their messages to the page (the reports
+  // of their players) wait here for the app, by origin.
+  pageOrigin: () => location.origin,
+  embedListen() {
+    if (api._embeds) return;
+    api._embeds = [];
+    const origins = ['https://www.youtube.com', 'https://open.spotify.com', 'https://w.soundcloud.com'];
+    const src = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'src');
+    Object.defineProperty(HTMLIFrameElement.prototype, 'src', {
+      configurable: true,
+      enumerable: src.enumerable,
+      get() { return src.get.call(this); },
+      set(v) {
+        try {
+          if (origins.some(o => String(v).startsWith(o + '/'))) {
+            this.setAttribute('allow', 'autoplay; encrypted-media; fullscreen; picture-in-picture; clipboard-write');
+            const sandbox = this.getAttribute('sandbox');
+            if (sandbox != null && !sandbox.includes('allow-storage-access-by-user-activation')) {
+              this.setAttribute('sandbox', sandbox + ' allow-storage-access-by-user-activation allow-presentation');
+            }
+          }
+        } catch (e) {}
+        src.set.call(this, v);
+      },
+    });
+    window.addEventListener('message', e => {
+      if (!origins.includes(e.origin)) return;
+      let d = e.data;
+      if (typeof d !== 'string') { try { d = JSON.stringify(d); } catch (x) { return; } }
+      if (typeof d !== 'string') return;
+      api._embeds.push([e.origin, d]);
+      if (api._embeds.length > 400) api._embeds.splice(0, 200);
+    });
+  },
+  embedTake(origin) {
+    const mine = [], rest = [];
+    for (const m of api._embeds || []) (m[0] === origin ? mine : rest).push(m[1]);
+    api._embeds = rest;
+    return mine;
+  },
+  embedPost(origin, json, asObject) {
+    let data = json;
+    if (asObject) { try { data = JSON.parse(json); } catch (e) { return; } }
+    for (const f of document.querySelectorAll('iframe')) {
+      const s = f.getAttribute('src') || '';
+      if (s.startsWith(origin + '/') && f.contentWindow) { try { f.contentWindow.postMessage(data, origin); } catch (e) {} }
+    }
+  },
 };
 window.__anyamp = api;
 return api;
@@ -239,4 +289,32 @@ pub fn replace_url(url: &str) {
 /// Leaves for `url` (an OAuth consent page).
 pub fn go(url: &str) {
     let _ = call_sync("go", &[JsValue::from_str(url)]);
+}
+
+// --- Embedded players --------------------------------------------------------
+
+/// The app's page origin (`https://host`), for players that answer it.
+pub fn page_origin() -> Option<String> {
+    call_sync("pageOrigin", &[]).ok()?.as_string()
+}
+
+/// Starts keeping the embedded players' messages (and giving their iframes
+/// autoplay); once is enough.
+pub fn embed_listen() {
+    if let Err(e) = call_sync("embedListen", &[]) {
+        log::warn!("embeds: {e}");
+    }
+}
+
+/// The messages `origin`'s player sent since the last call (JSON text).
+pub fn embed_take(origin: &str) -> Vec<String> {
+    match call_sync("embedTake", &[JsValue::from_str(origin)]) {
+        Ok(v) => Array::from(&v).iter().filter_map(|m| m.as_string()).collect(),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// Sends `json` to `origin`'s player, as an object or as the text.
+pub fn embed_post(origin: &str, json: &str, as_object: bool) {
+    let _ = call_sync("embedPost", &[JsValue::from_str(origin), JsValue::from_str(json), JsValue::from_bool(as_object)]);
 }

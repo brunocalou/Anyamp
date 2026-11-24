@@ -324,8 +324,25 @@ impl Plugin for SoundCloud {
     fn warm_up(&self) {
         webapp::want(&WEB);
     }
+    /// The desktops drive its hidden page; the web, its embedded widget
+    /// (tracks from pasted links).
     fn engine(&self) -> Engine {
-        Engine::Remote
+        if webapp::available() { Engine::Remote } else { Engine::Embed }
+    }
+    fn can_play(&self) -> bool {
+        true
+    }
+    fn embed_url(&self, track: &Track) -> Option<String> {
+        Some(super::embeds::soundcloud_url(&track.locator))
+    }
+    fn embed_origin(&self) -> Option<&'static str> {
+        (!webapp::available()).then_some(super::embeds::SOUNDCLOUD_ORIGIN)
+    }
+    fn embed_messages(&self, command: super::EmbedCommand) -> (Vec<Value>, bool) {
+        super::embeds::soundcloud_messages(command)
+    }
+    fn embed_report(&self, message: &Value) -> Option<super::EmbedReport> {
+        super::embeds::soundcloud_report(message)
     }
     fn playback_note(&self) -> Option<&'static str> {
         Some(if webapp::available() { "soundcloud.playback_note" } else { "soundcloud.playback_note_web" })

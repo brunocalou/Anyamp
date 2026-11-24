@@ -233,11 +233,14 @@ pub const TITLE_ROW: f32 = 52.0;
 
 /// How far down the page starts (tracked): under the title row where the
 /// system's title bar is hidden (or the row's buttons would cover it).
+/// Phones have no such row: the tab bar is their way around.
 pub fn content_top() -> f32 {
     let bar = title_bar().top.0;
     if bar > 0.0 {
         bar
-    } else if width_class() != Width::Phone && sidebar_compact() {
+    } else if width_class() == Width::Phone {
+        0.0
+    } else if sidebar_compact() {
         TITLE_ROW
     } else {
         0.0
@@ -283,8 +286,10 @@ pub const STAGE_TOP: f32 = 132.0;
 /// insets (tracked), where the video player sits while the view is open.
 pub fn stage_frame() -> (f32, f32, f32, f32) {
     let g = crate::pages::gutter();
-    let bar = 88.0;
-    let tabs = if window().width.0 < 640.0 { 58.0 } else { 0.0 };
+    let phone = window().width.0 < 640.0;
+    // The player bar's height (shorter on phones), and the tab bar's.
+    let bar = if phone { 72.0 } else { 88.0 };
+    let tabs = if phone { 58.0 } else { 0.0 };
     (sidebar_width() + g, content_top() + STAGE_TOP, g, bar + tabs + g)
 }
 
@@ -347,7 +352,8 @@ fn shell() -> impl IntoElement {
                 .child(view().bind_translate_y(&bar_shift()).child(crate::pages::player_bar::player_bar()))
                 .child(when(move || width.get() == Width::Phone, tab_bar)),
         )
-        .child(title_controls(move || width.get() != Width::Phone))
+        // Phones go around by the tab bar: no back / forward over the page.
+        .child(when(move || width.get() != Width::Phone, title_controls))
         .child(when(now_playing_open, crate::pages::now_playing::now_playing))
         .child(when(move || mode.get() == PlayerMode::Winamp, crate::pages::winamp::winamp))
 }
@@ -524,8 +530,8 @@ fn sidebar(compact: impl Fn() -> bool + Copy + 'static) -> impl IntoElement {
 }
 
 /// The title row's buttons, after the traffic lights: the sidebar's
-/// toggle (where there is a sidebar) and back / forward.
-fn title_controls(sidebar: impl Fn() -> bool + Copy + 'static) -> impl IntoElement {
+/// toggle and back / forward.
+fn title_controls() -> impl IntoElement {
     let nav = |which: Icon, label: String, enabled: fn() -> bool, press: fn()| {
         // A press on a button is the button's, not the window's.
         view().window_drag(false).child(
@@ -544,46 +550,147 @@ fn title_controls(sidebar: impl Fn() -> bool + Copy + 'static) -> impl IntoEleme
         .flex_row()
         .items_center()
         .gap(px(2.0))
-        .child(when(sidebar, || {
-            view().window_drag(false).mr(px(6.0)).child(
-                icon_button(Icon::Sidebar, t!("nav.toggle_sidebar"), Variant::Ghost, Size::Sm, toggle_sidebar)
-                    .selected(move || !sidebar_compact()),
-            )
-        }))
+        .child(view().window_drag(false).mr(px(6.0)).child(
+            icon_button(Icon::Sidebar, t!("nav.toggle_sidebar"), Variant::Ghost, Size::Sm, toggle_sidebar)
+                .selected(move || !sidebar_compact()),
+        ))
         .child(nav(Icon::ChevronLeft, t!("nav.back"), can_go_back, go_back))
         .child(nav(Icon::ChevronRight, t!("nav.forward"), can_go_forward, go_forward))
 }
 
-/// The phone's tab bar.
+/// The pages a phone reaches from the tab bar's More sheet: all but the
+/// four with tabs of their own.
+const MORE: [(Icon, fn() -> String, Route); 8] = [
+    (Icon::Collection, || t!("nav.playlists"), Route::Playlists),
+    (Icon::History, || t!("nav.history"), Route::History),
+    (Icon::Queue, || t!("nav.queue"), Route::Queue),
+    (Icon::Waves, || t!("nav.video"), Route::Video),
+    (Icon::Disc, || t!("nav.dj"), Route::Dj),
+    (Icon::Puzzle, || t!("nav.sources"), Route::Sources),
+    (Icon::Palette, || t!("nav.skins"), Route::Skins),
+    (Icon::Settings, || t!("nav.settings"), Route::Settings),
+];
+
+/// Whether the page is one of the More sheet's (tracked).
+fn route_in_more() -> bool {
+    MORE.iter().any(|(_, _, target)| route_is(target))
+}
+
+/// The phone's tab bar: four pages and More, whose sheet rises with the
+/// rest, so every page is a tap or two away.
 fn tab_bar() -> impl IntoElement {
-    let tab = |which: Icon, label: fn() -> String, target: Route| {
-        let selected = {
-            let target = target.clone();
-            move || route_is(&target)
-        };
+    let more_open = signal(false);
+    let tab = |which: Icon, label: fn() -> String, selected: std::rc::Rc<dyn Fn() -> bool>, press: std::rc::Rc<dyn Fn()>| {
+        let shown = selected.clone();
         base_button()
             .flex_1()
+            .min_h(px(48.0))
             .items_center()
             .justify_center()
             .gap(px(2.0))
             .py_2()
             .accessibility_label(label())
-            .selected(selected.clone())
-            .on_press(move || go(target.clone()))
-            .text_color(move || if selected() { tokens::primary() } else { tokens::muted_foreground() })
+            .selected(move || selected())
+            .on_press(move || press())
+            .cursor_pointer()
+            .transition_all()
+            .duration(motion::INSTANT)
+            .active(|s| s.scale(0.94))
+            .focus_visible(|s| s.outline(px(2.0)).outline_color(move || tokens::ring()))
+            .text_color(move || if shown() { tokens::primary() } else { tokens::muted_foreground() })
             .child(icon(which, 20.0))
-            .child(text(label()).text_size(px(10.5)).font_weight(FontWeight::MEDIUM))
+            .child(text(label()).text_size(px(10.5)).font_weight(FontWeight::MEDIUM).number_of_lines(1))
+    };
+    let page = |which: Icon, label: fn() -> String, target: Route| {
+        let selected = {
+            let target = target.clone();
+            std::rc::Rc::new(move || route_is(&target)) as std::rc::Rc<dyn Fn() -> bool>
+        };
+        tab(which, label, selected, std::rc::Rc::new(move || go(target.clone())))
     };
     view()
+        .test_id("tab-bar")
         .flex_row()
         .bg(move || tokens::sidebar())
         .border_t_1()
         .border_color(move || tokens::border())
         .pb_safe_area()
-        .child(tab(Icon::Home, || t!("nav.home"), Route::Home))
-        .child(tab(Icon::Search, || t!("nav.search"), Route::Search))
-        .child(tab(Icon::Library, || t!("nav.library"), Route::Library))
-        .child(tab(Icon::Collection, || t!("nav.playlists"), Route::Playlists))
-        .child(tab(Icon::Palette, || t!("nav.skins"), Route::Skins))
-        .child(tab(Icon::Settings, || t!("nav.settings"), Route::Settings))
+        .child(page(Icon::Home, || t!("nav.home"), Route::Home))
+        .child(page(Icon::Search, || t!("nav.search"), Route::Search))
+        .child(page(Icon::Library, || t!("nav.library"), Route::Library))
+        .child(page(Icon::Radio, || t!("nav.radio"), Route::Radio))
+        .child(tab(
+            Icon::More,
+            || t!("nav.more"),
+            std::rc::Rc::new(move || more_open.get() || route_in_more()),
+            std::rc::Rc::new(move || more_open.set(true)),
+        ))
+        .child(more_sheet(more_open))
+}
+
+/// The More sheet: the pages without a tab, as rows a thumb can hit.
+fn more_sheet(open: Signal<bool>) -> impl IntoElement {
+    let row = move |which: Icon, label: fn() -> String, target: Route| {
+        let selected = {
+            let target = target.clone();
+            move || route_is(&target)
+        };
+        base_button()
+            .on_press(move || {
+                go(target.clone());
+                open.set(false);
+            })
+            .selected(selected.clone())
+            .accessibility_label(label())
+            .flex_row()
+            .items_center()
+            .gap_3()
+            .min_h(px(48.0))
+            .px(px(14.0))
+            .rounded(move || tokens::radius_sm())
+            .cursor_pointer()
+            .transition_all()
+            .duration(motion::INSTANT)
+            .hover(|s| s.bg(move || tokens::hover()))
+            .active(|s| s.bg(move || tokens::pressed()).scale(0.98))
+            .focus_visible(|s| s.outline(px(2.0)).outline_color(move || tokens::ring()))
+            .style_with({
+                let selected = selected.clone();
+                move |s| {
+                    if selected() {
+                        s.bg(move || tokens::accent()).text_color(move || tokens::accent_foreground())
+                    } else {
+                        s.text_color(move || tokens::foreground())
+                    }
+                }
+            })
+            .child(icon(which, 20.0))
+            .child(text(label()).text_size(px(15.0)).font_weight(FontWeight::MEDIUM).number_of_lines(1).flex_1())
+    };
+    nsh_base::sheet()
+        .open(move || Some(open.get()))
+        .close_on_swipe(true)
+        .on_open_change(move |e: &nsh_base::SheetEvent| {
+            if let nsh_base::SheetEvent::OpenChange(next, _) = e {
+                open.set(*next);
+            }
+        })
+        .backdrop_style(move |s| s.bg(tokens::scrim()))
+        .child(
+            view()
+                .test_id("more-sheet")
+                .role(AccessibilityRole::Menu)
+                .bg(move || tokens::popover())
+                .rounded_t(move || tokens::radius_xl())
+                .border_t_1()
+                .border_color(move || tokens::border())
+                .shadow_xl()
+                .px_3()
+                .pt_2()
+                .pb_safe_area_plus(px(12.0))
+                .gap(px(2.0))
+                // The grabber: the sheet follows a swipe down.
+                .child(view().self_center().w(px(36.0)).h(px(5.0)).mb_2().rounded_full().bg(move || tokens::border()))
+                .children(MORE.iter().map(|(which, label, target)| row(*which, *label, target.clone()).into_element())),
+        )
 }
