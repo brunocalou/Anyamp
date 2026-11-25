@@ -12,6 +12,7 @@ nsh run --target web    # in the browser (needs `llvm-ar` on PATH: export PATH="
 cargo test              # unit tests and headless UI flows
 nsh package --target macos   # .app in .nsh/out
 nsh package --target web     # static site in .nsh/out
+scripts/deploy-web.sh        # build the web version and publish it to Cloudflare Pages (https://anyamp.pages.dev)
 ```
 
 ## What's inside
