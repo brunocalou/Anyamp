@@ -191,6 +191,20 @@ put "releases/$VERSION/latest.json.sig" "$OUT/publish/latest.json.sig"
 put latest.json.sig "$OUT/publish/latest.json.sig"
 put latest.json "$OUT/publish/latest.json"
 
+# The custom domain's edge cache keeps the old files under the names that do not change: forget them.
+HOST="${BASE#https://}"
+ZONE="${HOST#*.}"
+python3 - "$BASE" "$NAME" > "$OUT/purge.json" <<'PY'
+import json, sys
+base, name = sys.argv[1], sys.argv[2]
+files = [f"{base}/latest.json", f"{base}/latest.json.sig"] + [
+    f"{base}/downloads/{name}-{p}" for p in ("macos.dmg", "windows-x86_64.zip", "linux-x86_64.tar.gz")
+]
+print(json.dumps({"files": files}))
+PY
+cf cache purge --zone "$ZONE" --force --body "$(cat "$OUT/purge.json")" >/dev/null && echo "    purged the cached downloads" \
+  || echo "    could not purge the cache of $HOST: purge it from the Cloudflare dashboard"
+
 # Check what apps will read.
 LIVE="$(fetch "$MANIFEST_URL" | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')"
 [[ "$LIVE" == "$VERSION" ]] || fail "the bucket serves $LIVE, not $VERSION"
