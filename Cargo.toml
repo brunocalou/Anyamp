@@ -1,6 +1,6 @@
 [package]
 name = "nsh-app-anyamp"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 publish = false
 description = "Anyamp: a music player for local files and any provider through plugins, with Winamp skins."
@@ -8,7 +8,9 @@ description = "Anyamp: a music player for local files and any provider through p
 [workspace]
 
 [dependencies]
-nsh-core = "0.8.0"
+# `updater`: checking for, downloading and installing new versions
+# (`nsh.json` "updater"), with NSH's own prompt.
+nsh-core = { version = "0.8.0", features = ["updater"] }
 nsh-base = "0.8.0"
 env_logger = "0.11"
 log = "0.4"

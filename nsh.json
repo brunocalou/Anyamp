@@ -1,8 +1,8 @@
 {
   "name": "Anyamp",
   "id": "dev.anyamp.app",
-  "version": "0.1.0",
-  "build": 1,
+  "version": "0.2.0",
+  "build": 2,
   "rust": ".",
   "root": "App",
   "theme": "theme.json",
@@ -21,5 +21,9 @@
   },
   "application": {
     "quitMode": "explicit"
+  },
+  "updater": {
+    "url": "https://pub-5380f9eedafb4ac4ade6d82bf3cddd8c.r2.dev/latest.json",
+    "publicKey": "oGhuy9WlI4L23faigNu6iFzn9yr7G9jkx1PuHggVYsA="
   }
 }

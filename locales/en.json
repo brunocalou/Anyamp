@@ -194,7 +194,8 @@
     "shortcut_settings": "Settings",
     "shortcuts": "Keyboard shortcuts",
     "subtitle": "Make Anyamp yours.",
-    "system": "System"
+    "system": "System",
+    "check_updates": "Check for updates"
   },
   "skins": {
     "active": "Active",

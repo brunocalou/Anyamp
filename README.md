@@ -13,7 +13,30 @@ cargo test              # unit tests and headless UI flows
 nsh package --target macos   # .app in .nsh/out
 nsh package --target web     # static site in .nsh/out
 scripts/deploy-web.sh        # build the web version and publish it to Cloudflare Pages (https://anyamp.pages.dev)
+scripts/release.sh           # build macOS, Windows and Linux, sign and publish the update (below)
 ```
+
+## Releases and updates
+
+The desktop apps update themselves with NSH's updater (`nsh.json` `"updater"`): a little after it starts and every
+six hours the app reads `latest.json` from the `anyamp-releases` R2 bucket
+(`https://pub-5380f9eedafb4ac4ade6d82bf3cddd8c.r2.dev`), checks its signature against the `publicKey` it was built with,
+and NSH's update window offers the new version (Install Update, Skip This Version, Remind Me Later, or automatic
+updates). Settings → *Check for updates* asks at once. The bucket is public to read and writable only with the
+Cloudflare account's credentials.
+
+To release:
+
+1. Raise `version` (semver) and `build` in `nsh.json`, and `version` in `Cargo.toml`.
+2. Write `release-notes/<version>.md`, and `release-notes/<version>.<es|pt-BR|zh>.md` for the other languages.
+3. Run `scripts/release.sh` (`--dry-run` builds and signs without publishing). On this Mac it builds macOS, cross-builds
+   Windows, and builds Linux x86_64 in a Docker container (`scripts/linux/`), signs the manifest with the release key
+   (`~/.config/anyamp/update.secret`, or `ANYAMP_UPDATE_KEY`), adds patches from the published version, uploads the
+   archives to `releases/<version>/` and `latest.json` last.
+
+Keep the release key safe and backed up: installed apps only accept updates signed with it. The builds are not signed
+with a Developer ID (macOS) or a code-signing certificate (Windows), so Gatekeeper and SmartScreen may warn on first
+launch; the Windows executable shows the default icon (icons are embedded only when packaging on Windows).
 
 ## What's inside
 

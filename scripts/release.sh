@@ -1,0 +1,165 @@
+#!/usr/bin/env bash
+# Build Anyamp for macOS, Windows and Linux on this Mac, sign the update manifest and publish the
+# release to the R2 bucket the app checks for updates (nsh.json "updater").
+#
+#   scripts/release.sh             # build, sign and publish nsh.json's version
+#   scripts/release.sh --dry-run   # build and sign; publish nothing (see .nsh/release/<version>)
+#
+# Before a release: raise "version" (semver) and "build" in nsh.json (and Cargo.toml's version),
+# and write release-notes/<version>.md (what the update window shows), and, for the app's other
+# languages, release-notes/<version>.<tag>.md (es, pt-BR, zh): the window shows the user's.
+#
+# Needs: nsh; the cf CLI signed in to the Cloudflare account that owns the bucket (`cf auth login`);
+# the release key, ANYAMP_UPDATE_KEY or ~/.config/anyamp/update.secret (`nsh keygen`; nsh.json's
+# "publicKey" is its .pub). The bucket is public to read through its r2.dev domain and writable
+# only with the account's credentials, so only its owner can publish.
+#
+# macOS is built here (Apple silicon). Windows is cross-built by nsh (cargo-xwin): its executable
+# keeps the default Explorer icon and no installer is made, which need packaging on Windows. Linux
+# is built in a Linux x86_64 container (Docker: scripts/linux/), since nsh builds a Linux runner
+# for the machine it runs on; the first build takes a while, later ones reuse its caches.
+# ANYAMP_TARGETS="macos windows" limits the platforms.
+#
+# Layout in the bucket:
+#   latest.json, latest.json.sig        what apps read (uploaded last, so they never point at
+#                                       files that are not there yet)
+#   releases/<version>/...              the archives, patches from the previous version, the
+#                                       notes in other languages, and a copy of the manifest
+set -euo pipefail
+
+BUCKET="${ANYAMP_BUCKET:-anyamp-releases}"
+KEY="${ANYAMP_UPDATE_KEY:-$HOME/.config/anyamp/update.secret}"
+TARGETS="${ANYAMP_TARGETS:-macos windows linux}"
+DRY=0
+[[ "${1:-}" == "--dry-run" ]] && DRY=1
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+
+# The app's name, version and manifest URL, from nsh.json.
+read -r NAME VERSION MANIFEST_URL < <(python3 -c '
+import json; d = json.load(open("nsh.json"))
+print(d["name"], d["version"], d["updater"]["url"])')
+BASE="${MANIFEST_URL%/latest.json}"
+NOTES="release-notes/$VERSION.md"
+OUT="$ROOT/.nsh/release/$VERSION"
+
+fail() { echo "error: $*" >&2; exit 1; }
+
+[[ -f "$KEY" ]] || fail "no release key at $KEY (set ANYAMP_UPDATE_KEY)"
+[[ -f "$NOTES" ]] || fail "write the release notes first: $NOTES"
+if [[ " $TARGETS " == *" linux "* ]]; then
+  docker info >/dev/null 2>&1 || fail "start Docker: the Linux build runs in a container"
+fi
+if [[ $DRY == 0 ]]; then
+  cf auth whoami 2>/dev/null | grep -q '"authenticated": true' || fail "sign in to Cloudflare: cf auth login"
+fi
+
+# What apps have now: the new version must be newer (apps never take an older one).
+PUBLISHED_JSON="$(curl -fsS "$MANIFEST_URL" 2>/dev/null || true)"
+PUBLISHED="$(python3 -c 'import json,sys
+try: print(json.loads(sys.argv[1])["version"])
+except Exception: print("")' "$PUBLISHED_JSON")"
+if [[ -n "$PUBLISHED" ]]; then
+  python3 - "$PUBLISHED" "$VERSION" <<'PY' || fail "nsh.json's version $VERSION is not newer than the published $PUBLISHED"
+import sys
+def key(v):
+    core, _, pre = v.partition("-")
+    return tuple(int(x) for x in core.split(".")), pre == "", pre
+sys.exit(0 if key(sys.argv[2]) > key(sys.argv[1]) else 1)
+PY
+  echo "==> Published: $PUBLISHED; releasing $VERSION"
+else
+  echo "==> Nothing published yet; releasing $VERSION"
+fi
+
+rm -rf "$OUT"
+mkdir -p "$OUT/build" "$OUT/publish" "$OUT/previous"
+
+# Build every platform. nsh names the update archives <name>-<version>-<os>-<arch>.<ext>.
+for target in $TARGETS; do
+  echo "==> Building $target"
+  mkdir -p "$OUT/build/$target"
+  if [[ "$target" == linux ]]; then
+    docker build --quiet --platform linux/amd64 -t anyamp-linux-build scripts/linux >/dev/null
+    docker run --rm --platform linux/amd64 \
+      -v "$ROOT":/src:ro -v anyamp-linux-work:/work -v anyamp-linux-cargo:/opt/cargo/registry \
+      -v "$OUT/build/linux":/out anyamp-linux-build
+  else
+    nsh package --target "$target" -o "$OUT/build/$target"
+  fi
+done
+ARCHIVES=()
+while IFS= read -r f; do ARCHIVES+=("$f"); done < <(
+  find "$OUT/build" -maxdepth 2 -type f \( -name "$NAME-$VERSION-*.tar.gz" -o -name "$NAME-$VERSION-*.zip" \) | sort)
+[[ ${#ARCHIVES[@]} -gt 0 ]] || fail "no update archives were made (is \"updater\" set in nsh.json?)"
+printf '    %s\n' "${ARCHIVES[@]##*/}"
+
+# The previous release's archives, so apps on it download a patch instead of the whole app.
+PREVIOUS=()
+if [[ -n "$PUBLISHED_JSON" ]]; then
+  while IFS= read -r url; do
+    [[ -n "$url" ]] || continue
+    file="$OUT/previous/${url##*/}"
+    if curl -fsS -o "$file" "$url"; then PREVIOUS+=(--previous "$file"); fi
+  done < <(python3 -c 'import json,sys,urllib.parse
+d = json.loads(sys.argv[1]); base = sys.argv[2] + "/"
+for a in (d.get("platforms") or {}).values():
+    u = a.get("url") if isinstance(a, dict) else None
+    if u: print(urllib.parse.urljoin(base, u))' "$PUBLISHED_JSON" "$BASE")
+fi
+
+# The notes in the app's other languages, when written.
+NOTE_ARGS=(--notes "$NOTES")
+for f in release-notes/"$VERSION".*.md; do
+  [[ -f "$f" ]] || continue
+  tag="${f#release-notes/$VERSION.}"
+  NOTE_ARGS+=(--notes "${tag%.md}=$f")
+done
+
+echo "==> Signing the manifest"
+nsh update-manifest "${ARCHIVES[@]}" \
+  "${NOTE_ARGS[@]}" \
+  --key "$KEY" \
+  --base-url "$BASE/releases/$VERSION" \
+  ${PREVIOUS[@]+"${PREVIOUS[@]}"} \
+  -o "$OUT/publish"
+
+if [[ $DRY == 1 ]]; then
+  echo "==> Dry run: nothing published. Files in $OUT/publish and $OUT/build"
+  exit 0
+fi
+
+type_of() {
+  case "$1" in
+    *.json) echo application/json ;;
+    *.md) echo "text/markdown; charset=utf-8" ;;
+    *.tar.gz) echo application/gzip ;;
+    *.zip) echo application/zip ;;
+    *) echo application/octet-stream ;;
+  esac
+}
+put() { # <key> <file>
+  echo "    $1"
+  cf r2 objects put "$1" --bucket-name "$BUCKET" --content-type "$(type_of "$2")" --body "@$2" >/dev/null
+}
+
+echo "==> Uploading to $BUCKET"
+for f in "${ARCHIVES[@]}"; do put "releases/$VERSION/${f##*/}" "$f"; done
+# What update-manifest wrote beside the manifest (patches, notes in other languages): the
+# manifest names them under --base-url, next to the archives.
+for f in "$OUT/publish"/*; do
+  name="${f##*/}"
+  [[ "$name" == latest.json || "$name" == latest.json.sig ]] && continue
+  put "releases/$VERSION/$name" "$f"
+done
+# A copy of this release's manifest, then the live one, last.
+put "releases/$VERSION/latest.json" "$OUT/publish/latest.json"
+put "releases/$VERSION/latest.json.sig" "$OUT/publish/latest.json.sig"
+put latest.json.sig "$OUT/publish/latest.json.sig"
+put latest.json "$OUT/publish/latest.json"
+
+# Check what apps will read.
+LIVE="$(curl -fsS "$MANIFEST_URL" | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')"
+[[ "$LIVE" == "$VERSION" ]] || fail "the bucket serves $LIVE, not $VERSION"
+echo "==> Released $NAME $VERSION: $MANIFEST_URL"

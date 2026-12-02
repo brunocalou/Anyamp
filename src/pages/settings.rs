@@ -10,6 +10,7 @@ use super::scrolling;
 use crate::{
     settings::{self, LANGUAGES, PlayerMode, Theme},
     ui::{
+        button::{Size, Variant, button},
         controls::{Segment, card, dropdown, page_header, segmented, separator, switch_row},
         icons::Icon,
         tokens,
@@ -122,7 +123,18 @@ pub fn page() -> impl IntoElement {
                 card()
                     .p_5()
                     .gap_2()
-                    .child(text(about_title()).text_size(px(14.0)).font_weight(FontWeight::SEMIBOLD))
+                    .child(
+                        view()
+                            .flex_row()
+                            .flex_wrap()
+                            .items_center()
+                            .justify_between()
+                            .gap_3()
+                            .child(text(about_title()).text_size(px(14.0)).font_weight(FontWeight::SEMIBOLD))
+                            .child(crate::updates::available().then(|| {
+                                button(t!("settings.check_updates"), Some(Icon::Refresh), Variant::Outline, Size::Sm, crate::updates::check_now)
+                            })),
+                    )
                     .child(text(t!("settings.about")).text_size(px(12.5)).text_color(move || tokens::muted_foreground())),
             ),
     )

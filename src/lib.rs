@@ -26,6 +26,7 @@ mod shell;
 mod skins;
 mod themes;
 mod ui;
+mod updates;
 // The engine keeps the whole of what skins read (some fields only scripts use).
 #[allow(dead_code)]
 mod wal;
@@ -56,6 +57,7 @@ pub fn App() -> impl IntoElement {
     skins::init();
     backdrops::init();
     shell::init();
+    updates::init();
     windows::main(|| {
         view()
             .flex_1()
