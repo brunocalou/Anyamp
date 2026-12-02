@@ -434,7 +434,9 @@
     "off": "Desligado",
     "backspin": "BACKSPIN",
     "pitch": "PITCH",
-    "limited": "Filtro e eco funcionam nas músicas que o próprio Anyamp toca (seus arquivos). Aqui o deck muda a velocidade, e puxar o disco para trás volta a música (em silêncio: a página não toca ao contrário)."
+    "limited": "Filtro e eco funcionam nas músicas que o próprio Anyamp toca (seus arquivos). Aqui o deck muda a velocidade, e puxar o disco para trás volta a música (em silêncio: a página não toca ao contrário).",
+    "radio_title": "O scratch não funciona com rádio",
+    "radio_body": "Uma estação ao vivo não pode ser puxada para trás nem acelerada. Toque uma música para fazer scratch."
   },
   "themes": {
     "title": "Tema",

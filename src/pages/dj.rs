@@ -636,10 +636,20 @@ pub fn page() -> impl IntoElement {
                 .px(move || px(super::gutter()))
                 .pt(px(28.0))
                 .h(px(STAGE_TOP - 12.0))
-                .justify_end()
-                .gap(px(4.0))
-                .child(text(t!("nav.dj")).text_size(px(28.0)).font_weight(FontWeight::BOLD).letter_spacing(px(-0.5)))
-                .child(text(title).text_size(px(13.0)).number_of_lines(1).text_color(move || tokens::muted_foreground())),
+                .flex_row()
+                .items_end()
+                .gap_4()
+                .child(
+                    view()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .gap(px(4.0))
+                        .child(text(t!("nav.dj")).text_size(px(28.0)).font_weight(FontWeight::BOLD).letter_spacing(px(-0.5)))
+                        .child(text(title).text_size(px(13.0)).number_of_lines(1).text_color(move || tokens::muted_foreground())),
+                )
+                // Beside the title, not over the deck: the stage's size
+                // follows the window, and a note on it would be cut.
+                .child(notice(caps)),
         )
         .child(
             view()
@@ -740,6 +750,49 @@ pub fn page() -> impl IntoElement {
                     untracked(move || controls(g, deck, caps).into_element())
                 })),
         )
+}
+
+/// What the deck cannot do with what plays: an alert for a station (the
+/// record does not move a live stream: nothing to pull back or run ahead
+/// to), a note for a source it only speeds up.
+fn notice(caps: Memo<deck::Caps>) -> impl IntoElement {
+    let max_w = move || px((window().width.0 * 0.4).clamp(220.0, 380.0));
+    view()
+        .flex_shrink(1.0)
+        .child(when(player::is_live, move || {
+            view()
+                .max_w(max_w)
+                .flex_row()
+                .items_start()
+                .gap(px(10.0))
+                .px(px(12.0))
+                .py(px(10.0))
+                .rounded(move || tokens::radius_sm())
+                .bg(move || tokens::card())
+                .border_1()
+                .border_color(move || tokens::border())
+                .role(AccessibilityRole::Alert)
+                .bind_motion(&motion::entering(motion::rise(6.0, motion::BASE, 0.0)))
+                .child(icon(Icon::Radio, 16.0).text_color(move || tokens::foreground()).mt(px(1.0)))
+                .child(
+                    view()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .gap(px(2.0))
+                        .child(text(t!("dj.radio_title")).text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD))
+                        .child(text(t!("dj.radio_body")).text_size(px(11.5)).text_color(move || tokens::muted_foreground())),
+                )
+        }))
+        .child(when(move || player::current().is_some() && !player::is_live() && !caps.get().effects, move || {
+            view()
+                .max_w(max_w)
+                .flex_row()
+                .items_start()
+                .gap(px(6.0))
+                .pb(px(2.0))
+                .child(icon(Icon::Info, 13.0).text_color(move || tokens::muted_foreground()).mt(px(2.0)))
+                .child(text(t!("dj.limited")).flex_1().min_w(px(0.0)).text_size(px(11.5)).text_color(move || tokens::muted_foreground()))
+        }))
 }
 
 /// A hand let go: the arm drops where it is (or goes back to its rest);
@@ -906,18 +959,6 @@ fn controls(g: Geo, deck: Signal<Deck>, caps: Memo<deck::Caps>) -> impl IntoElem
                         .text_color(white().opacity(0.85)),
                 ),
         )
-        // What the deck cannot do with this source.
-        .child(when(move || player::current().is_some() && !caps.get().effects, move || {
-            view()
-                .absolute()
-                .left(px(g.x + dh * 1.08))
-                .top(px(g.y + dh + 10.0))
-                .flex_row()
-                .items_center()
-                .gap(px(6.0))
-                .child(icon(Icon::Info, 13.0).text_color(white().opacity(0.6)))
-                .child(text(t!("dj.limited")).text_size(px(11.5)).text_color(white().opacity(0.6)).max_w(px(g.w * 0.45)))
-        }))
 }
 
 fn set_pitch(deck: Signal<Deck>, y: f32, h: f32) {

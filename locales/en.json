@@ -434,7 +434,9 @@
     "off": "Off",
     "backspin": "BACKSPIN",
     "pitch": "PITCH",
-    "limited": "Filter and echo work on songs Anyamp plays itself (your files). Here the deck changes speed, and pulling the record back moves the song back (silently: the page cannot play backwards)."
+    "limited": "Filter and echo work on songs Anyamp plays itself (your files). Here the deck changes speed, and pulling the record back moves the song back (silently: the page cannot play backwards).",
+    "radio_title": "Scratching doesn't work with radio",
+    "radio_body": "A live station can't be pulled back or sped up. Play a song to scratch."
   },
   "themes": {
     "title": "Theme",

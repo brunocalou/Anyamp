@@ -1223,6 +1223,9 @@ fn skin_window(win: Win, _index: ReadSignal<usize>) -> impl IntoElement {
         .content(move || {
             let this = current_window();
             this.on_focus_change(move |f| focused.set(f));
+            if main {
+                crate::pages::winamp::raise_on_request(this.clone());
+            }
             // A window the skin opens (its playlist, equalizer) comes to the
             // front, not behind the app's.
             if !main {

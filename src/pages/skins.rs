@@ -41,7 +41,11 @@ fn skin_card(entry: skins::Installed, index: usize) -> impl IntoElement {
         let id = apply_id.clone();
         spawn(async move {
             match skins::activate(&id).await {
-                Ok(()) => settings::update(|s| s.player_mode = PlayerMode::Winamp),
+                Ok(()) => {
+                    settings::update(|s| s.player_mode = PlayerMode::Winamp);
+                    // In front of the app, whatever kind of skin it is.
+                    crate::pages::winamp::bring_forward();
+                }
                 Err(e) => toast::error(e),
             }
         });

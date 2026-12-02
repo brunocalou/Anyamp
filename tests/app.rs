@@ -680,6 +680,32 @@ fn local_search_lists_the_songs_in_the_users_folders() -> Result<(), String> {
     Ok(())
 }
 
+#[test]
+fn the_dj_deck_says_scratching_does_not_work_with_radio() -> Result<(), String> {
+    let station = serde_json::json!({ "id": "radio:s1", "source": "radio", "title": "Jazz FM", "artist": "London", "locator": "http://example.invalid/live" });
+    let queue = serde_json::json!({ "tracks": [station], "index": 0 }).to_string();
+    // Whole at every window size (the stage under it shrinks with the
+    // window: on it, the alert was cut off).
+    for (w, h) in [(1280.0, 820.0), (980.0, 620.0), (700.0, 460.0)] {
+        let mut app = start_at(Size::new(Points(w), Points(h)), [("anyamp.player.queue".to_owned(), queue.clone())]);
+        app.press("label:DJ")?;
+        app.wait_for("Scratching doesn't work with radio")?;
+        for line in ["Scratching doesn't work with radio", "A live station can't be pulled back or sped up. Play a song to scratch."] {
+            let layout = app.screen().layout(line)?.ok_or("no alert")?;
+            assert!(!layout.clipped && !layout.hidden, "{line} cut at {w}x{h}: {layout:?}");
+            assert!(layout.bounds.origin.y.0 + layout.bounds.size.height.0 <= h as f32, "{line} below the window at {w}x{h}");
+        }
+    }
+    // A song: no such alert.
+    let song = serde_json::json!({ "id": "local:a", "source": "local", "title": "Song", "artist": "Band", "duration_ms": 240_000, "locator": "a" });
+    let queue = serde_json::json!({ "tracks": [song], "index": 0 }).to_string();
+    let mut app = start_with([("anyamp.player.queue".to_owned(), queue)]);
+    app.press("label:DJ")?;
+    app.wait_for("Song")?;
+    assert_eq!(app.screen().count("Scratching doesn't work with radio")?, 0);
+    Ok(())
+}
+
 /// Whether a toast saying playback failed shows (its reason is the OS's).
 fn playback_failed(app: &Headless) -> bool {
     app.screen().texts().iter().any(|t| t.starts_with("Playback failed"))

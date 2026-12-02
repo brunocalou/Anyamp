@@ -434,7 +434,9 @@
     "off": "Apagado",
     "backspin": "BACKSPIN",
     "pitch": "PITCH",
-    "limited": "El filtro y el eco funcionan con las canciones que Anyamp reproduce por sí mismo (tus archivos). Aquí la bandeja cambia la velocidad, y tirar del disco hacia atrás hace retroceder la canción (en silencio: la página no puede reproducir al revés)."
+    "limited": "El filtro y el eco funcionan con las canciones que Anyamp reproduce por sí mismo (tus archivos). Aquí la bandeja cambia la velocidad, y tirar del disco hacia atrás hace retroceder la canción (en silencio: la página no puede reproducir al revés).",
+    "radio_title": "El scratch no funciona con la radio",
+    "radio_body": "Una emisora en vivo no se puede retroceder ni acelerar. Pon una canción para hacer scratch."
   },
   "themes": {
     "title": "Tema",

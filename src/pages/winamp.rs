@@ -456,9 +456,54 @@ fn own_window() -> impl IntoElement {
             }
         })
         .content(move || {
-            current_window().on_focus_change(move |f| focused.set(f));
+            let this = current_window();
+            this.on_focus_change(move |f| focused.set(f));
+            raise_on_request(this);
             player(Mover::Window, scale, focused)
         })
+}
+
+thread_local! {
+    /// Counts the asks to bring the player's window forward.
+    static RAISE: std::cell::Cell<Option<Signal<u64>>> = const { std::cell::Cell::new(None) };
+}
+
+fn raise_requests() -> Signal<u64> {
+    RAISE.with(|r| match r.get() {
+        Some(s) => s,
+        None => {
+            let s = crate::ui::root::run(|| signal(0_u64));
+            r.set(Some(s));
+            s
+        }
+    })
+}
+
+/// Brings the Winamp player's window to the front (a skin was just
+/// chosen): a classic skin's window stays open as its skin changes, so it
+/// would stay behind the app's.
+pub fn bring_forward() {
+    raise_requests().update(|n| *n += 1);
+}
+
+/// Focuses `window` (its content's) each time [`bring_forward`] asks, after
+/// the change that asked has drawn.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn raise_on_request(window: nsh_core::element::desktop::WindowRef) {
+    let requests = raise_requests();
+    let seen = stored(requests.get_untracked());
+    effect(move || {
+        let n = requests.get();
+        if n == seen.get() {
+            return;
+        }
+        seen.replace(n);
+        let window = window.clone();
+        spawn(async move {
+            timer(std::time::Duration::from_millis(60)).await;
+            window.focus();
+        });
+    });
 }
 
 /// Over the page, in its corner, dragged by its title bars.
