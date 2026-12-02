@@ -131,14 +131,27 @@ pub fn page() -> impl IntoElement {
                             .justify_between()
                             .gap_3()
                             .child(text(about_title()).text_size(px(14.0)).font_weight(FontWeight::SEMIBOLD))
-                            .child(crate::updates::available().then(|| {
-                                button(t!("settings.check_updates"), Some(Icon::Refresh), Variant::Outline, Size::Sm, crate::updates::check_now)
-                            })),
+                            .child(
+                                view()
+                                    .flex_row()
+                                    .gap_2()
+                                    .child(button(t!("settings.website"), Some(Icon::Globe), Variant::Ghost, Size::Sm, || {
+                                        spawn(async {
+                                            let _ = open_url(WEBSITE).await;
+                                        });
+                                    }))
+                                    .child(crate::updates::available().then(|| {
+                                        button(t!("settings.check_updates"), Some(Icon::Refresh), Variant::Outline, Size::Sm, crate::updates::check_now)
+                                    })),
+                            ),
                     )
                     .child(text(t!("settings.about")).text_size(px(12.5)).text_color(move || tokens::muted_foreground())),
             ),
     )
 }
+
+/// Anyamp's website: what it does, downloads, and how to support it.
+const WEBSITE: &str = "https://anyamp.brunocalou.com";
 
 /// "Anyamp" and its version, as the app was built (`nsh.json`).
 fn about_title() -> String {

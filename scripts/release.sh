@@ -24,10 +24,17 @@
 #   latest.json, latest.json.sig        what apps read (uploaded last, so they never point at
 #                                       files that are not there yet)
 #   releases/<version>/...              the archives, patches from the previous version, the
-#                                       notes in other languages, and a copy of the manifest
+#                                       notes in other languages, the macOS disk image and a
+#                                       copy of the manifest
+#   downloads/Anyamp-<platform>...      the newest release under names that do not change, which
+#                                       the website (anyamp.brunocalou.com) links to
+#
+# Last, the website (Cloudflare Pages project ANYAMP_SITE_PROJECT, anyamp-site) builds again, so
+# it shows the new version.
 set -euo pipefail
 
 BUCKET="${ANYAMP_BUCKET:-anyamp-releases}"
+SITE_PROJECT="${ANYAMP_SITE_PROJECT:-anyamp-site}"
 KEY="${ANYAMP_UPDATE_KEY:-$HOME/.config/anyamp/update.secret}"
 TARGETS="${ANYAMP_TARGETS:-macos windows linux}"
 DRY=0
@@ -88,6 +95,15 @@ for target in $TARGETS; do
   else
     nsh package --target "$target" -o "$OUT/build/$target"
   fi
+  if [[ "$target" == macos ]]; then
+    # What people download on a Mac: a disk image with the app and a link to Applications.
+    stage="$OUT/build/dmg"
+    mkdir -p "$stage"
+    cp -R "$OUT/build/macos/$NAME.app" "$stage/"
+    ln -s /Applications "$stage/Applications"
+    hdiutil create -quiet -volname "$NAME" -srcfolder "$stage" -ov -format UDZO "$OUT/build/$NAME-$VERSION-macos.dmg"
+    rm -rf "$stage"
+  fi
 done
 ARCHIVES=()
 while IFS= read -r f; do ARCHIVES+=("$f"); done < <(
@@ -136,6 +152,7 @@ type_of() {
     *.md) echo "text/markdown; charset=utf-8" ;;
     *.tar.gz) echo application/gzip ;;
     *.zip) echo application/zip ;;
+    *.dmg) echo application/x-apple-diskimage ;;
     *) echo application/octet-stream ;;
   esac
 }
@@ -153,6 +170,18 @@ for f in "$OUT/publish"/*; do
   [[ "$name" == latest.json || "$name" == latest.json.sig ]] && continue
   put "releases/$VERSION/$name" "$f"
 done
+# The website's downloads: this release under names that do not change.
+publish_as() { # <archive pattern> <download name>
+  local f
+  f="$(find "$OUT/build" -maxdepth 2 -type f -name "$1" | head -1)"
+  [[ -n "$f" ]] && put "downloads/$2" "$f"
+}
+if [[ -f "$OUT/build/$NAME-$VERSION-macos.dmg" ]]; then
+  put "releases/$VERSION/$NAME-$VERSION-macos.dmg" "$OUT/build/$NAME-$VERSION-macos.dmg"
+  put "downloads/$NAME-macos.dmg" "$OUT/build/$NAME-$VERSION-macos.dmg"
+fi
+publish_as "$NAME-$VERSION-windows-x86_64.zip" "$NAME-windows-x86_64.zip" || true
+publish_as "$NAME-$VERSION-linux-x86_64.tar.gz" "$NAME-linux-x86_64.tar.gz" || true
 # A copy of this release's manifest, then the live one, last.
 put "releases/$VERSION/latest.json" "$OUT/publish/latest.json"
 put "releases/$VERSION/latest.json.sig" "$OUT/publish/latest.json.sig"
@@ -163,3 +192,6 @@ put latest.json "$OUT/publish/latest.json"
 LIVE="$(curl -fsS "$MANIFEST_URL" | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')"
 [[ "$LIVE" == "$VERSION" ]] || fail "the bucket serves $LIVE, not $VERSION"
 echo "==> Released $NAME $VERSION: $MANIFEST_URL"
+
+echo "==> Building the website again (it shows the version)"
+cf pages deployments create "$SITE_PROJECT" --branch main >/dev/null && echo "    started" || echo "    could not start it: run it from the Cloudflare dashboard"

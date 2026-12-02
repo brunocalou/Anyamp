@@ -20,7 +20,8 @@ scripts/release.sh           # build macOS, Windows and Linux, sign and publish 
 
 The desktop apps update themselves with NSH's updater (`nsh.json` `"updater"`): a little after it starts and every
 six hours the app reads `latest.json` from the `anyamp-releases` R2 bucket
-(`https://pub-5380f9eedafb4ac4ade6d82bf3cddd8c.r2.dev`), checks its signature against the `publicKey` it was built with,
+(`https://anyamp-updates.brunocalou.com`; 0.2.0 reads the same bucket through its r2.dev address,
+`https://pub-5380f9eedafb4ac4ade6d82bf3cddd8c.r2.dev`), checks its signature against the `publicKey` it was built with,
 and NSH's update window offers the new version (Install Update, Skip This Version, Remind Me Later, or automatic
 updates). Settings → *Check for updates* asks at once. The bucket is public to read and writable only with the
 Cloudflare account's credentials.
@@ -32,7 +33,10 @@ To release:
 3. Run `scripts/release.sh` (`--dry-run` builds and signs without publishing). On this Mac it builds macOS, cross-builds
    Windows, and builds Linux x86_64 in a Docker container (`scripts/linux/`), signs the manifest with the release key
    (`~/.config/anyamp/update.secret`, or `ANYAMP_UPDATE_KEY`), adds patches from the published version, uploads the
-   archives to `releases/<version>/` and `latest.json` last.
+   archives to `releases/<version>/` and `latest.json` last. It also makes a macOS disk image, refreshes the
+   website's downloads (`downloads/Anyamp-macos.dmg`, `Anyamp-windows-x86_64.zip`, `Anyamp-linux-x86_64.tar.gz`) and
+   rebuilds the website ([anyamp.brunocalou.com](https://anyamp.brunocalou.com), the `Anyamp-Site` repository on
+   Cloudflare Pages) so it shows the new version.
 
 Keep the release key safe and backed up: installed apps only accept updates signed with it. The builds are not signed
 with a Developer ID (macOS) or a code-signing certificate (Windows), so Gatekeeper and SmartScreen may warn on first

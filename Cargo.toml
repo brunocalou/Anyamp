@@ -1,6 +1,6 @@
 [package]
 name = "nsh-app-anyamp"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 publish = false
 description = "Anyamp: a music player for local files and any provider through plugins, with Winamp skins."
