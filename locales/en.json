@@ -54,7 +54,11 @@
     "import_title": "Add songs or folders",
     "imported": "Added %{count} tracks",
     "count_one": "1 track",
-    "imported_one": "Added 1 track"
+    "imported_one": "Added 1 track",
+    "no_matches_title": "No matches",
+    "no_matches_body": "Nothing here matches your filter. Try other words or another source.",
+    "no_stations_title": "No saved stations",
+    "no_stations_body": "Save stations on the Radio page and they show up here."
   },
   "local": {
     "name": "Local files",

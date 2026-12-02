@@ -382,6 +382,30 @@ pub fn toggle_saved(station: &Station) -> bool {
     now
 }
 
+/// The saved stations as tracks, the newest first (tracked).
+pub fn saved_tracks() -> Vec<Track> {
+    store().saved.with(|l| l.iter().map(Station::track).collect())
+}
+
+/// Forgets the saved stations among `track_ids` ("radio:<uuid>"); other ids
+/// are left alone.
+pub fn forget_saved<'a>(track_ids: impl IntoIterator<Item = &'a str>) {
+    let uuids: Vec<&str> = track_ids.into_iter().filter_map(|id| id.strip_prefix("radio:")).collect();
+    if uuids.is_empty() {
+        return;
+    }
+    let s = store();
+    let mut changed = false;
+    s.saved.update(|list| {
+        let before = list.len();
+        list.retain(|x| !uuids.contains(&x.uuid.as_str()));
+        changed = list.len() != before;
+    });
+    if changed {
+        persist::save(SAVED_KEY, &s.saved.get_untracked());
+    }
+}
+
 /// A station the app has seen (saved, played, or on the map), by id
 /// (tracked).
 pub fn known(uuid: &str) -> Option<Station> {

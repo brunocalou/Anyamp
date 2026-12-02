@@ -54,7 +54,11 @@
     "import_title": "Adicionar músicas ou pastas",
     "imported": "%{count} faixas adicionadas",
     "count_one": "1 faixa",
-    "imported_one": "1 faixa adicionada"
+    "imported_one": "1 faixa adicionada",
+    "no_matches_title": "Nada encontrado",
+    "no_matches_body": "Nada aqui corresponde ao filtro. Tente outras palavras ou outra fonte.",
+    "no_stations_title": "Nenhuma estação salva",
+    "no_stations_body": "Salve estações na página Rádio e elas aparecem aqui."
   },
   "local": {
     "name": "Arquivos locais",

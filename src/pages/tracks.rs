@@ -247,6 +247,8 @@ fn action_bar(tracks: Memo<Vec<Track>>, context: Rc<Context>, selection: Selecti
                         t!("tracks.remove_from_library"),
                         move || {
                             library::remove_tracks(&ids);
+                            // The Library lists saved stations too.
+                            crate::radio::forget_saved(ids.iter().map(String::as_str));
                             selection.ids.set(BTreeSet::new());
                         },
                     );
@@ -832,6 +834,7 @@ fn more_menu(entry: Memo<Option<Track>>, context: Rc<Context>) -> impl IntoEleme
             Context::Library => menu_row(t!("tracks.remove_from_library"), Icon::Trash, move || {
                 if let Some(t) = track.get_untracked() {
                     library::remove_track(&t.id);
+                    crate::radio::forget_saved([t.id.as_str()]);
                 }
             })
             .into_element(),
