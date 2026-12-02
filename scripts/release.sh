@@ -52,6 +52,9 @@ NOTES="release-notes/$VERSION.md"
 OUT="$ROOT/.nsh/release/$VERSION"
 
 fail() { echo "error: $*" >&2; exit 1; }
+# The bucket read as apps read it, resolved over DNS-over-HTTPS: a name the Mac looked up before
+# it existed stays "not found" in its cache for a while.
+fetch() { curl -fsS --doh-url https://1.1.1.1/dns-query -A "Anyamp release" "$@"; }
 
 [[ -f "$KEY" ]] || fail "no release key at $KEY (set ANYAMP_UPDATE_KEY)"
 [[ -f "$NOTES" ]] || fail "write the release notes first: $NOTES"
@@ -63,7 +66,7 @@ if [[ $DRY == 0 ]]; then
 fi
 
 # What apps have now: the new version must be newer (apps never take an older one).
-PUBLISHED_JSON="$(curl -fsS "$MANIFEST_URL" 2>/dev/null || true)"
+PUBLISHED_JSON="$(fetch "$MANIFEST_URL" 2>/dev/null || true)"
 PUBLISHED="$(python3 -c 'import json,sys
 try: print(json.loads(sys.argv[1])["version"])
 except Exception: print("")' "$PUBLISHED_JSON")"
@@ -117,7 +120,7 @@ if [[ -n "$PUBLISHED_JSON" ]]; then
   while IFS= read -r url; do
     [[ -n "$url" ]] || continue
     file="$OUT/previous/${url##*/}"
-    if curl -fsS -o "$file" "$url"; then PREVIOUS+=(--previous "$file"); fi
+    if fetch -o "$file" "$url"; then PREVIOUS+=(--previous "$file"); fi
   done < <(python3 -c 'import json,sys,urllib.parse
 d = json.loads(sys.argv[1]); base = sys.argv[2] + "/"
 for a in (d.get("platforms") or {}).values():
@@ -189,7 +192,7 @@ put latest.json.sig "$OUT/publish/latest.json.sig"
 put latest.json "$OUT/publish/latest.json"
 
 # Check what apps will read.
-LIVE="$(curl -fsS "$MANIFEST_URL" | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')"
+LIVE="$(fetch "$MANIFEST_URL" | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')"
 [[ "$LIVE" == "$VERSION" ]] || fail "the bucket serves $LIVE, not $VERSION"
 echo "==> Released $NAME $VERSION: $MANIFEST_URL"
 
