@@ -336,6 +336,12 @@ fn shell() -> impl IntoElement {
         },
         |_| crate::player::toggle(),
     );
+    // Next, previous and stop. While a hidden provider page holds the
+    // keyboard, mod+←/→ (keys that edit text, so these stay silent) are
+    // handed over by the page ([`crate::plugins::webapp`]).
+    on_key("mod+right", |_| crate::player::next());
+    on_key("mod+left", |_| crate::player::previous());
+    on_key("mod+.", |_| crate::player::stop());
     on_key("mod+shift+w", |_| toggle_player_mode());
     on_key("mod+k", |_| go(Route::Search));
     on_key("mod+,", |_| go(Route::Settings));

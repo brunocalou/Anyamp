@@ -159,9 +159,15 @@ thread_local! {
 /// A page's message: the answer to a call.
 fn on_answer(data: &str) {
     let Ok(value) = serde_json::from_str::<Value>(data) else { return };
-    // Space typed while a hidden page held the keyboard ([`KEY_GUARD`]).
-    if value.get("key").and_then(Value::as_str) == Some("space") {
-        crate::player::toggle();
+    // A player key typed while a hidden page held the keyboard
+    // ([`KEY_GUARD`]).
+    if let Some(key) = value.get("key").and_then(Value::as_str) {
+        match key {
+            "space" => crate::player::toggle(),
+            "mod+right" => crate::player::next(),
+            "mod+left" => crate::player::previous(),
+            _ => {}
+        }
         return;
     }
     let Some(id) = value.get("rpc").and_then(Value::as_u64) else { return };
@@ -241,8 +247,9 @@ pub fn host() -> impl IntoElement {
 /// every key typed in the app: Space would play or pause Spotify's own
 /// player behind Anyamp's. The page is never the user's to type in, so
 /// its listeners never hear a real key (the app drives it by script, with
-/// untrusted events, which still pass), and Space goes to the app's
-/// player, whose own binding is silent while a web view has the keyboard.
+/// untrusted events, which still pass), and the player's keys (Space,
+/// mod+←/→) go to the app's player: its bindings, keys that edit text,
+/// stay silent while a web view has the keyboard.
 const KEY_GUARD: &str = r#"
 if (!window.__anyampKeyGuard) {
   window.__anyampKeyGuard = true;
@@ -251,9 +258,17 @@ if (!window.__anyampKeyGuard) {
       if (!e.isTrusted) return;
       e.stopImmediatePropagation();
       e.preventDefault();
-      // Space is the app's play / pause: handed to it.
-      if (type === 'keydown' && e.key === ' ' && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) {
-        try { window.nsh && window.nsh.postMessage(JSON.stringify({ key: 'space' })); } catch (_) {}
+      // The player's keys are the app's: handed to it.
+      if (type !== 'keydown' || e.repeat) return;
+      const mod = /Mac/.test(navigator.platform) ? e.metaKey : e.ctrlKey;
+      const plain = !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey;
+      const modOnly = mod && !e.altKey && !e.shiftKey;
+      let key = null;
+      if (plain && e.key === ' ') key = 'space';
+      else if (modOnly && e.key === 'ArrowRight') key = 'mod+right';
+      else if (modOnly && e.key === 'ArrowLeft') key = 'mod+left';
+      if (key) {
+        try { window.nsh && window.nsh.postMessage(JSON.stringify({ key })); } catch (_) {}
       }
     }, true);
   }

@@ -43,7 +43,6 @@ pub fn page() -> impl IntoElement {
     languages.extend(LANGUAGES.iter().map(|(tag, name)| (tag.to_string(), name.to_string())));
     scrolling(
         view()
-            .max_w(px(820.0))
             .child(page_header(t!("nav.settings"), Some(Box::new(|| t!("settings.subtitle"))), vec![]))
             .child(
                 card()

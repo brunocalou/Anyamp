@@ -52,7 +52,7 @@ fn plugins_redirect() -> String {
     crate::plugins::oauth_redirect()
 }
 
-fn plugin_card(plugin: &'static dyn Plugin, index: usize) -> impl IntoElement {
+fn plugin_card(plugin: &'static dyn Plugin, index: usize) -> View {
     let id = plugin.id();
     let status = computed(move || plugins::status(id));
     let ready = move || {
@@ -82,6 +82,7 @@ fn plugin_card(plugin: &'static dyn Plugin, index: usize) -> impl IntoElement {
     };
     let tone = move || tokens::source(plugin.color_token());
     card()
+        .test_id(&format!("source-{id}"))
         .p_5()
         .gap_4()
         .bind_motion(&motion::entering(motion::rise(10.0, motion::SLOW, motion::wave_delay(index))))
@@ -161,10 +162,16 @@ fn plugin_card(plugin: &'static dyn Plugin, index: usize) -> impl IntoElement {
         }))
 }
 
+/// Below this width the cards stack in one column.
+const TWO_COLUMNS: f32 = 860.0;
+
 pub fn page() -> impl IntoElement {
+    // The page's width, as laid out: two columns where they fit.
+    let width = signal(0.0_f32);
+    let columns = computed(move || if width.get() >= TWO_COLUMNS { 2 } else { 1 });
     scrolling(
         view()
-            .max_w(px(820.0))
+            .on_layout(move |b: &Bounds<Points>| width.set(b.size.width.0))
             .child(page_header(t!("nav.sources"), Some(Box::new(|| t!("sources.subtitle"))), vec![]))
             .child(
                 view()
@@ -174,7 +181,25 @@ pub fn page() -> impl IntoElement {
                     .child(icon(Icon::Key, 15.0).text_color(move || tokens::primary()))
                     .child(text(t!(secure_note())).text_size(px(12.5)).text_color(move || tokens::muted_foreground())),
             )
-            .children(plugins::all().into_iter().enumerate().map(|(i, p)| plugin_card(p, i))),
+            // Rows of cards: a row's cards are as tall as each other.
+            .child(dynamic(move || {
+                let n = columns.get();
+                untracked(move || {
+                    let all: Vec<_> = plugins::all().into_iter().enumerate().collect();
+                    view()
+                        .gap_4()
+                        .children(all.chunks(n).map(|row| {
+                            view()
+                                .flex_row()
+                                .items_stretch()
+                                .gap_4()
+                                .children(row.iter().map(|&(i, p)| plugin_card(p, i).flex_1().basis(px(0.0)).min_w(px(0.0))))
+                                // A last row with fewer cards keeps their width.
+                                .children((row.len()..n).map(|_| view().flex_1().basis(px(0.0))))
+                        }))
+                        .into_element()
+                })
+            })),
     )
 }
 

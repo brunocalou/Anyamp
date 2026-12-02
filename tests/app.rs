@@ -706,6 +706,45 @@ fn the_dj_deck_says_scratching_does_not_work_with_radio() -> Result<(), String> 
     Ok(())
 }
 
+#[test]
+fn mod_arrows_go_to_the_next_and_previous_tracks() -> Result<(), String> {
+    let track = |id: &str, title: &str| serde_json::json!({ "id": id, "source": "local", "title": title, "artist": "Band", "duration_ms": 240_000, "locator": id });
+    let queue = serde_json::json!({ "tracks": [track("local:a", "First Song"), track("local:b", "Second Song")], "index": 0 });
+    let mut app = start_with([("anyamp.player.queue".to_owned(), queue.to_string())]);
+    app.wait_for("First Song")?;
+    app.press_key("mod+right")?;
+    app.wait_for("Second Song")?;
+    assert_eq!(app.screen().count("First Song")?, 0);
+    app.press_key("mod+left")?;
+    app.wait_for("First Song")?;
+    Ok(())
+}
+
+#[test]
+fn sources_sit_two_to_a_row_of_equal_height_where_they_fit() -> Result<(), String> {
+    let at = |app: &Headless, id: &str| -> Result<(f32, f32, f32), String> {
+        let b = app.screen().layout(&format!("id:source-{id}"))?.ok_or(format!("no {id} card"))?.bounds;
+        Ok((b.origin.x.0, b.origin.y.0, b.size.height.0))
+    };
+    let mut app = start_at(Size::new(Points(1440.0), Points(900.0)), []);
+    app.press("label:Sources")?;
+    app.wait_for("Songs and folders on this device.")?;
+    // The first two (Local, Spotify) share a row, as tall as each other.
+    let (lx, ly, lh) = at(&app, "local")?;
+    let (sx, sy, sh) = at(&app, "spotify")?;
+    assert_eq!(ly, sy, "same row");
+    assert!(sx > lx, "side by side");
+    assert!((lh - sh).abs() < 0.5, "same height: {lh} and {sh}");
+    // Narrower: one column.
+    app.set_viewport(Size::new(Points(900.0), Points(900.0)))?;
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let (lx, ly, _) = at(&app, "local")?;
+    let (sx, sy, _) = at(&app, "spotify")?;
+    assert_eq!(lx, sx, "one column");
+    assert!(sy > ly);
+    Ok(())
+}
+
 /// Whether a toast saying playback failed shows (its reason is the OS's).
 fn playback_failed(app: &Headless) -> bool {
     app.screen().texts().iter().any(|t| t.starts_with("Playback failed"))

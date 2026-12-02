@@ -26,12 +26,6 @@ pub fn host() -> impl IntoElement {
         cleanup(|| super::set_embed(None));
         spawn(session::run(track, id));
     });
-    // Keeps media keys and the space bar on the player.
-    if is_desktop() {
-        on_key("mod+right", |_| super::next());
-        on_key("mod+left", |_| super::previous());
-        on_key("mod+.", |_| super::stop());
-    }
     view()
         .absolute()
         .inset_0()
