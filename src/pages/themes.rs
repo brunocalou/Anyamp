@@ -199,11 +199,15 @@ pub fn section() -> impl IntoElement {
 /// Copies the theme in use as text.
 fn share() {
     let code = settings::get(|s| themes::palette_of(&s.color_theme, s.custom_theme.as_ref(), &s.saved_themes).code());
-    set_clipboard(code);
     let has_image = settings::get(|s| {
         themes::palette_of(&s.color_theme, s.custom_theme.as_ref(), &s.saved_themes).backdrop.is_some()
     });
-    toast::success(if has_image { t!("themes.copied_without_image") } else { t!("themes.copied") });
+    spawn(async move {
+        match set_clipboard(code).await {
+            ClipboardWrite::Failed => toast::error(t!("themes.copy_failed")),
+            _ => toast::success(if has_image { t!("themes.copied_without_image") } else { t!("themes.copied") }),
+        }
+    });
 }
 
 /// Uses the theme whose text is on the clipboard.

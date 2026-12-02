@@ -143,7 +143,10 @@ impl Default for Settings {
 }
 
 /// The languages the app ships, with their names in themselves.
-pub const LANGUAGES: [(&str, &str); 2] = [("en", "English"), ("pt-BR", "Português (Brasil)")];
+/// The languages the app is translated to (`locales/`), each named in
+/// itself, as the language picker lists them.
+pub const LANGUAGES: [(&str, &str); 4] =
+    [("en", "English"), ("es", "Español"), ("pt-BR", "Português (Brasil)"), ("zh", "简体中文")];
 
 thread_local! {
     static STORE: Cell<Option<Signal<Settings>>> = const { Cell::new(None) };

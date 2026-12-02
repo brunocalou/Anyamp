@@ -26,7 +26,7 @@ hierarchy on a lavender-tinted white.
 - **Radii.** `radius-sm` 8 (controls, rows), `radius` 12 (toasts), `radius-lg` 18 (cards), `radius-xl` 24 (hero, panels).
 - **Type.** System font. Page titles 28/700 (−0.5 tracking), section titles 19/700, body 13–14, meta 12 muted.
 - **The `ui` layer** (`src/ui/`): `button` (Brand, Primary, Secondary, Ghost, Outline, Danger × Sm/Md/Lg; icon and
-  `toggle_button`: outlined off, primary-filled with a filled icon on), `controls` (text field, field, segmented control with one sliding selection, switch row, card,
+  `toggle_button`: outlined off, primary-filled with a filled icon on), `controls` (text field, field, segmented control with one sliding selection, dropdown, switch row, card,
   badge, artwork, empty state, spinner, page header, separator), `slider`, `toast`, `icons`, `motion`, `tokens`.
   Pages compose these and never style controls themselves.
 - **Winamp skins** dress the Winamp player only (main window and playlist editor). Every other surface keeps the
@@ -92,6 +92,10 @@ marquee, visualizer, spinner) do not start, the shader effects pause, and press 
 | Toasts | Arrive / leave | Grow from 0.94 and fade, `SLOW`; dismiss on timer |
 | Empty states | Appear | Rise 12 pt, `SLOW` |
 | Segmented control | Selection | One background slides to the option, `BASE`, settle |
+| Dropdown | Open / close | NSH's select popup grows from its trigger; trigger hover wash `INSTANT`; the chosen item's check swaps at once |
+| Shell | Title row | NSH's `TitleBar`: the sidebar toggle and back / forward slide aside as the traffic lights come and go in full screen (180 ms ease-out); reduced motion: jumps |
+| Search → Local | Songs on this computer | Listed at once from the last scan; the list grows as each folder is scanned (rows keyed by file, no rebuild); the status row's "Looking in your folders…" rises 4 pt `BASE` with a spinner, then gives way to *Look again* |
+| Settings | Open at login | Row appears once the system answers; switch thumb slides `BASE` |
 | Skins page | Cards | Rise in a wave; hover border to ring; active card border |
 | Settings → Theme | Themes ↔ Custom | One sliding selection, `BASE`; the panel rises 6 pt, `BASE` |
 | Settings → Theme | Saved themes | Join *Your themes* rising in the same wave as the presets; the ⋯ menu grows from 0.96 (as menus); a deleted card leaves at once |

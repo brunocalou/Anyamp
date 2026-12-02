@@ -1,5 +1,5 @@
 //! Anyamp: a music player for local files and any provider through plugins,
-//! with playlists, Winamp skins, themes and two languages. `nsh.json`
+//! with playlists, Winamp skins, themes and four languages. `nsh.json`
 //! `"root"` names [`App`].
 
 mod audio;
@@ -9,6 +9,7 @@ mod blocker;
 mod deck;
 mod history;
 mod library;
+mod local_scan;
 mod lyrics;
 mod media_keys;
 mod model;
@@ -55,15 +56,16 @@ pub fn App() -> impl IntoElement {
     skins::init();
     backdrops::init();
     shell::init();
-    windows::init();
-    view()
-        .flex_1()
-        .bg(move || ui::tokens::background())
-        .text_color(move || ui::tokens::foreground())
-        .child(backdrops::layer())
-        .child(shell::localized())
-        .child(player::host())
-        .child(plugins::webapp::host())
-        .child(ui::dialog::host())
-        .child(ui::toast::host())
+    windows::main(|| {
+        view()
+            .flex_1()
+            .bg(move || ui::tokens::background())
+            .text_color(move || ui::tokens::foreground())
+            .child(backdrops::layer())
+            .child(shell::localized())
+            .child(player::host())
+            .child(plugins::webapp::host())
+            .child(ui::dialog::host())
+            .child(ui::toast::host())
+    })
 }

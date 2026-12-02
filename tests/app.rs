@@ -20,8 +20,11 @@ fn translations() -> String {
         }
     }
     let mut all = serde_json::Map::new();
-    for (tag, file) in [("en", "locales/en.json"), ("pt-BR", "locales/pt-BR.json")] {
-        let value: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+    // Every language in `locales/`, named by its file.
+    for entry in std::fs::read_dir("locales").unwrap() {
+        let path = entry.unwrap().path();
+        let Some(tag) = path.file_stem().and_then(|s| s.to_str()) else { continue };
+        let value: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         let mut out = serde_json::Map::new();
         flat("", &value, &mut out);
         all.insert(tag.to_owned(), serde_json::Value::Object(out));
@@ -31,6 +34,23 @@ fn translations() -> String {
 
 fn start() -> Headless {
     start_with([])
+}
+
+/// The folder the Local tab's scan looks through in the tests (it never
+/// reads the machine's home folder): `Music/Albums` holds one song.
+fn scan_home() -> &'static std::path::Path {
+    static HOME: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    HOME.get_or_init(|| {
+        let home = std::env::temp_dir().join(format!("anyamp-test-home-{}", std::process::id()));
+        let albums = home.join("Music/Albums");
+        std::fs::create_dir_all(&albums).unwrap();
+        std::fs::write(albums.join("Found Song.mp3"), vec![0_u8; 200 * 1024]).unwrap();
+        std::fs::create_dir_all(home.join("Library/Sounds")).unwrap();
+        std::fs::write(home.join("Library/Sounds/System Song.mp3"), vec![0_u8; 200 * 1024]).unwrap();
+        // SAFETY: set once, before any app of the tests starts its scan.
+        unsafe { std::env::set_var("ANYAMP_SCAN_HOME", &home) };
+        home
+    })
 }
 
 fn start_with(storage: impl IntoIterator<Item = (String, String)>) -> Headless {
@@ -43,6 +63,7 @@ fn phone() -> Size<Points> {
 }
 
 fn start_at(viewport: Size<Points>, storage: impl IntoIterator<Item = (String, String)>) -> Headless {
+    scan_home();
     let root = Root::of::<nsh_app_anyamp::App>().translations_json(&translations());
     let mut app = Headless::start(EngineConfig {
         viewport,
@@ -103,8 +124,23 @@ fn the_language_changes_to_portuguese() -> Result<(), String> {
     let mut app = start();
     app.press("label:Settings")?;
     app.wait_for("Make Anyamp yours.")?;
+    // The language picker is a dropdown: open it, then choose.
+    app.press("label:Language")?;
     app.press("text:Português (Brasil)")?;
     app.wait_for("Deixe o Anyamp do seu jeito.")?;
+    Ok(())
+}
+
+#[test]
+fn the_language_changes_to_spanish_and_chinese() -> Result<(), String> {
+    let mut app = start();
+    app.press("label:Settings")?;
+    app.press("label:Language")?;
+    app.press("text:Español")?;
+    app.wait_for("Haz Anyamp a tu manera.")?;
+    app.press("label:Idioma")?;
+    app.press("text:简体中文")?;
+    app.wait_for("打造属于你的 Anyamp。")?;
     Ok(())
 }
 
@@ -189,7 +225,7 @@ fn place(app: &Headless, title: &str) -> Option<usize> {
 fn a_dragged_row_lands_only_when_let_go() -> Result<(), String> {
     let mut app = start_with_tracks();
     // Alpha's handle, two rows and a bit down, held there.
-    app.drag_and_hold("label:Drag to reorder >> nth=0", nsh_engine::Point::new(Points(0.0), Points(124.0)))?;
+    app.drag_and_hold("label:Drag to reorder >> nth=0", nsh_engine::Point::new(Points(0.0), Points(124.0)), nsh_testing::DragOptions::default())?;
     assert!(place(&app, "Alpha") < place(&app, "Bravo"), "nothing moves while the row is held");
     app.drop_held()?;
     assert!(place(&app, "Charlie") < place(&app, "Alpha"), "let go, Alpha lands after Charlie");
@@ -625,6 +661,49 @@ fn the_layout_follows_the_window_as_it_resizes() -> Result<(), String> {
     app.set_viewport(Size::new(Points(1280.0), Points(820.0)))?;
     app.wait_for("label:Show or hide the sidebar")?;
     assert_eq!(app.screen().count("label:More")?, 0);
+    Ok(())
+}
+
+#[test]
+fn local_search_lists_the_songs_in_the_users_folders() -> Result<(), String> {
+    let mut app = start();
+    app.press("label:Search")?;
+    // Local, nothing typed: the songs the scan found, not an empty state.
+    app.wait_for("Found Song")?;
+    app.wait_for("1 song on this computer")?;
+    assert_eq!(app.screen().count("System Song")?, 0, "the scan went into Library");
+    // Typing filters them.
+    app.type_text("label:Artists, songs, albums, or a link", "found")?;
+    app.wait_for("Found Song")?;
+    app.type_text("label:Artists, songs, albums, or a link", " nothing like it")?;
+    app.wait_for("No results")?;
+    Ok(())
+}
+
+/// Whether a toast saying playback failed shows (its reason is the OS's).
+fn playback_failed(app: &Headless) -> bool {
+    app.screen().texts().iter().any(|t| t.starts_with("Playback failed"))
+}
+
+#[test]
+fn space_plays_but_types_in_a_field() -> Result<(), String> {
+    // A local file the test does not have: playing it fails, and the
+    // failure says Space started it.
+    let track = serde_json::json!({ "id": "local:a", "source": "local", "title": "Space Song", "artist": "Band", "duration_ms": 240_000, "locator": "a" });
+    let queue = serde_json::json!({ "tracks": [track], "index": 0 }).to_string();
+    let wait = || std::thread::sleep(std::time::Duration::from_millis(1500));
+    let mut app = start_with([("anyamp.player.queue".to_owned(), queue.clone())]);
+    app.wait_for("label:Play")?;
+    app.press_key("space")?;
+    wait();
+    assert!(playback_failed(&app), "Space did not play");
+    // In a field, Space is a space: nothing plays.
+    let mut app = start_with([("anyamp.player.queue".to_owned(), queue)]);
+    app.press("label:Library")?;
+    app.type_text("label:Filter by title, artist or album", "a")?;
+    app.press_key("space")?;
+    wait();
+    assert!(!playback_failed(&app), "Space in the filter played");
     Ok(())
 }
 

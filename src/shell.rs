@@ -323,6 +323,19 @@ fn shell() -> impl IntoElement {
     let width = computed(width_class);
     let compact = computed(sidebar_compact);
     let mode = computed(|| settings::get(|s| s.player_mode));
+    // Space plays and pauses, as in media players: not while typing in a
+    // field, and over a button the pointer pressed (the keyboard's focus
+    // keeps its Space). While a hidden provider page holds the keyboard it
+    // hands Space over instead ([`crate::plugins::webapp`]).
+    on_key_with(
+        "space",
+        KeyOptions {
+            when: nsh_core::keymap::When::NotEditing,
+            over_focused: nsh_core::keymap::OverFocused::Pointer,
+            ..KeyOptions::default()
+        },
+        |_| crate::player::toggle(),
+    );
     on_key("mod+shift+w", |_| toggle_player_mode());
     on_key("mod+k", |_| go(Route::Search));
     on_key("mod+,", |_| go(Route::Settings));
@@ -530,30 +543,28 @@ fn sidebar(compact: impl Fn() -> bool + Copy + 'static) -> impl IntoElement {
 }
 
 /// The title row's buttons, after the traffic lights: the sidebar's
-/// toggle and back / forward.
+/// toggle and back / forward. NSH's `TitleBar` keeps them clear of the
+/// window's controls (moving aside as they come and go in full screen),
+/// moves the window by the rest of the row and zooms it on a double click.
 fn title_controls() -> impl IntoElement {
     let nav = |which: Icon, label: String, enabled: fn() -> bool, press: fn()| {
-        // A press on a button is the button's, not the window's.
-        view().window_drag(false).child(
-            icon_button(which, label, Variant::Ghost, Size::Sm, press)
-                .disabled(move || !enabled())
-                .opacity(move || if enabled() { 1.0_f32 } else { 0.4 }),
-        )
+        icon_button(which, label, Variant::Ghost, Size::Sm, press)
+            .disabled(move || !enabled())
+            .opacity(move || if enabled() { 1.0_f32 } else { 0.4 })
     };
-    view()
+    nsh_base::title_bar()
         .absolute()
         .top(px(0.0))
-        // Past the traffic lights where the system draws them.
-        .left(move || px(title_bar().left.0.max(4.0) + 8.0))
+        .left(px(0.0))
         .h(px(TITLE_ROW))
         .pt_safe_area()
-        .flex_row()
-        .items_center()
         .gap(px(2.0))
-        .child(view().window_drag(false).mr(px(6.0)).child(
+        .child(
             icon_button(Icon::Sidebar, t!("nav.toggle_sidebar"), Variant::Ghost, Size::Sm, toggle_sidebar)
-                .selected(move || !sidebar_compact()),
-        ))
+                .selected(move || !sidebar_compact())
+                .ml(px(8.0))
+                .mr(px(6.0)),
+        )
         .child(nav(Icon::ChevronLeft, t!("nav.back"), can_go_back, go_back))
         .child(nav(Icon::ChevronRight, t!("nav.forward"), can_go_forward, go_forward))
 }

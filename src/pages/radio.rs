@@ -130,11 +130,14 @@ pub fn page() -> impl IntoElement {
         )
 }
 
-/// Searches a moment after the user stops typing; a newer query wins.
+/// Searches a moment after the user stops typing; a newer query wins. A
+/// search that failed tries again once the device is back online.
 fn search_as_typed(st: State) {
     effect(move || {
         let q = st.query.get().trim().to_owned();
-        if st.searched.get() == q && untracked(|| !matches!(st.results.get(), Load::Failed(_))) {
+        let online = network().online();
+        let failed = untracked(|| matches!(st.results.get(), Load::Failed(_)));
+        if st.searched.get() == q && (!failed || !online) {
             return;
         }
         st.searched.replace(q.clone());

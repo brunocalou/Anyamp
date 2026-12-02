@@ -200,25 +200,28 @@ pub fn now_playing() -> impl IntoElement {
                 .gradient_to(move || tokens::background()),
         )
         .child(
-            view()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .px_6()
-                // Past the traffic lights, where the window has no title bar.
-                .pl(move || px(nsh_core::element::desktop::title_bar().left.0.max(24.0)))
+            // The window's title row: clear of the traffic lights, and it
+            // moves the window.
+            nsh_base::title_bar()
                 .pt_safe_area_plus(px(14.0))
                 .h(px(64.0))
-                .window_drag(true)
                 .bind_opacity(&sheet)
                 .child(
-                    text(t!("now_playing.title"))
-                        .text_size(px(12.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .letter_spacing(px(1.2))
-                        .text_color(move || tokens::muted_foreground()),
-                )
-                .child(icon_button(Icon::ChevronDown, t!("common.close"), Variant::Secondary, Size::Md, close)),
+                    view()
+                        .flex_1()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .px_6()
+                        .child(
+                            text(t!("now_playing.title"))
+                                .text_size(px(12.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .letter_spacing(px(1.2))
+                                .text_color(move || tokens::muted_foreground()),
+                        )
+                        .child(icon_button(Icon::ChevronDown, t!("common.close"), Variant::Secondary, Size::Md, close)),
+                ),
         )
         .child(
             view()

@@ -166,7 +166,14 @@
     "placeholder": "Artists, songs, albums, or a link",
     "setup_title": "Set up %{name} first",
     "setup_body": "It needs a key or a sign-in before it can search. A Spotify, YouTube or SoundCloud link pasted above plays without one.",
-    "subtitle": "Search your files, Spotify and YouTube."
+    "subtitle": "Search your files, Spotify and YouTube.",
+    "local_scanning": "Looking for music in your folders…",
+    "local_none_title": "No music found",
+    "local_none_body": "Anyamp looks for songs in your home folder: Music, Downloads, Desktop, Documents and the folders inside them. Add music to pick files from anywhere else.",
+    "local_count": "%{count} songs on this computer",
+    "local_count_one": "1 song on this computer",
+    "local_looking": "Looking in your folders…",
+    "local_rescan": "Look again"
   },
   "settings": {
     "about": "A music player for local files and any provider through plugins, with classic Winamp skins.",
@@ -175,6 +182,9 @@
     "dark": "Dark",
     "language": "Language",
     "language_help": "The app's language.",
+    "launch_at_login": "Open at login",
+    "launch_at_login_help": "Start Anyamp when you log in to this computer.",
+    "launch_at_login_failed": "Couldn't change this. Check your system's login items.",
     "light": "Light",
     "player_help": "Anyamp's modern player, or the classic window of your Winamp skin.",
     "shortcut_next": "Next track",
@@ -435,6 +445,7 @@
     "presets": "Presets",
     "custom": "Custom",
     "copied": "Theme copied. Paste it anywhere to share it.",
+    "copy_failed": "Couldn't copy the theme: the clipboard refused it.",
     "imported": "Theme imported.",
     "import_none": "No theme on the clipboard. Copy a theme someone shared, then press Import.",
     "customize": "Customize %{name}",

@@ -1,7 +1,7 @@
 //! The app's other controls and surfaces: fields, a segmented control, a
-//! switch, cards, badges, artwork, empty states and a spinner.
+//! dropdown, a switch, cards, badges, artwork, empty states and a spinner.
 
-use nsh_base::{button as base_button, input, switch};
+use nsh_base::{SelectEntry, SelectItem, SelectValue, button as base_button, input, select, switch};
 use nsh_core::prelude::*;
 
 use super::{
@@ -158,8 +158,73 @@ pub fn segmented<T: Clone + PartialEq + 'static>(
         }))
 }
 
+/// A dropdown: a muted button showing the chosen choice's label, opening
+/// the choices (`(value, label)`) with a check by the chosen one. For a
+/// choice among more options than a [`segmented`] control holds.
+pub fn dropdown(
+    choices: Vec<(String, String)>,
+    chosen: impl Fn() -> String + Copy + 'static,
+    accessibility_label: String,
+    on_change: impl Fn(String) + 'static,
+) -> impl IntoElement {
+    let items: Vec<SelectItem> = choices.iter().map(|(v, l)| SelectItem::new(v.clone(), l.clone())).collect();
+    let label = move || {
+        let now = chosen();
+        choices.iter().find(|(v, _)| *v == now).map(|(_, l)| l.clone()).unwrap_or_default()
+    };
+    select()
+        .items(items)
+        .value(move || SelectValue::from(chosen()))
+        .accessibility_label(accessibility_label)
+        .offset(px(4.0))
+        .popup_style(|s| {
+            s.p_1()
+                .min_w(px(180.0))
+                .rounded(px(10.0))
+                .bg(move || tokens::popover())
+                .border_1()
+                .border_color(move || tokens::border())
+                .shadow_xl()
+        })
+        .item_class("focus:bg-accent")
+        .item_style(|s| s.h(px(30.0)).px_2().rounded(px(6.0)).flex_row().items_center().cursor_pointer())
+        .render_item(move |entry: &SelectEntry| {
+            let value = entry.value.clone();
+            view()
+                .flex_1()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .child(text(entry.title.clone()).text_size(px(13.0)).font_weight(FontWeight::MEDIUM))
+                .child(when(move || chosen() == value.as_ref(), || icon(Icon::Check, 14.0)))
+        })
+        .on_change(move |v: &Option<SharedString>| {
+            if let Some(v) = v {
+                on_change(v.to_string());
+            }
+        })
+        .trigger(
+            view()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .h(px(32.0))
+                .pl_3()
+                .pr_2()
+                .rounded(move || tokens::radius_sm())
+                .bg(move || tokens::muted())
+                .cursor_pointer()
+                .transition_colors()
+                .duration(motion::INSTANT)
+                .hover(|s| s.bg(move || tokens::hover()))
+                .focus_visible(|s| s.outline(px(2.0)).outline_color(move || tokens::ring()))
+                .child(text(label).text_size(px(13.0)).font_weight(FontWeight::MEDIUM).number_of_lines(1))
+                .child(icon(Icon::ChevronDown, 14.0).text_color(move || tokens::muted_foreground())),
+        )
+}
+
 /// A switch with its label and description.
-#[allow(dead_code)]
 pub fn switch_row(
     label: impl IntoReactive<SharedString>,
     description: Option<String>,

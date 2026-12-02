@@ -166,7 +166,14 @@
     "placeholder": "Artistas, músicas, álbuns ou um link",
     "setup_title": "Configure o %{name} primeiro",
     "setup_body": "Ele precisa de uma chave ou de um login para buscar. Um link do Spotify, do YouTube ou do SoundCloud colado acima toca sem isso.",
-    "subtitle": "Busque nos seus arquivos, no Spotify e no YouTube."
+    "subtitle": "Busque nos seus arquivos, no Spotify e no YouTube.",
+    "local_scanning": "Procurando músicas nas suas pastas…",
+    "local_none_title": "Nenhuma música encontrada",
+    "local_none_body": "O Anyamp procura músicas na sua pasta pessoal: Música, Downloads, Mesa, Documentos e as pastas dentro delas. Adicione músicas para escolher arquivos de outros lugares.",
+    "local_count": "%{count} músicas neste computador",
+    "local_count_one": "1 música neste computador",
+    "local_looking": "Procurando nas suas pastas…",
+    "local_rescan": "Procurar de novo"
   },
   "settings": {
     "about": "Um player de música para arquivos locais e qualquer serviço por meio de plugins, com skins clássicas do Winamp.",
@@ -175,6 +182,9 @@
     "dark": "Escuro",
     "language": "Idioma",
     "language_help": "O idioma do app.",
+    "launch_at_login": "Abrir ao iniciar sessão",
+    "launch_at_login_help": "Abrir o Anyamp quando você entrar neste computador.",
+    "launch_at_login_failed": "Não foi possível alterar. Verifique os itens de início de sessão do sistema.",
     "light": "Claro",
     "player_help": "O player moderno do Anyamp, ou a janela clássica da sua skin do Winamp.",
     "shortcut_next": "Próxima faixa",
@@ -435,6 +445,7 @@
     "presets": "Prontos",
     "custom": "Personalizado",
     "copied": "Tema copiado. Cole em qualquer lugar para compartilhar.",
+    "copy_failed": "Não foi possível copiar o tema: a área de transferência recusou.",
     "imported": "Tema importado.",
     "import_none": "Nenhum tema na área de transferência. Copie um tema compartilhado e toque em Importar.",
     "customize": "Personalizar %{name}",

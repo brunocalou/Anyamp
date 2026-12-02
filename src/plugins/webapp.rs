@@ -159,6 +159,11 @@ thread_local! {
 /// A page's message: the answer to a call.
 fn on_answer(data: &str) {
     let Ok(value) = serde_json::from_str::<Value>(data) else { return };
+    // Space typed while a hidden page held the keyboard ([`KEY_GUARD`]).
+    if value.get("key").and_then(Value::as_str) == Some("space") {
+        crate::player::toggle();
+        return;
+    }
     let Some(id) = value.get("rpc").and_then(Value::as_u64) else { return };
     let answer = match value.get("err").and_then(Value::as_str) {
         Some(e) => Err(e.to_owned()),
@@ -230,13 +235,39 @@ pub fn host() -> impl IntoElement {
         .into_element()
 }
 
+/// Keeps the user's keys from a hidden page. On macOS a press leaves the
+/// keyboard focus where it is (NSH 0.7), so a page that once took it (a
+/// `WKWebView` is a first responder like any view) would go on hearing
+/// every key typed in the app: Space would play or pause Spotify's own
+/// player behind Anyamp's. The page is never the user's to type in, so
+/// its listeners never hear a real key (the app drives it by script, with
+/// untrusted events, which still pass), and Space goes to the app's
+/// player, whose own binding is silent while a web view has the keyboard.
+const KEY_GUARD: &str = r#"
+if (!window.__anyampKeyGuard) {
+  window.__anyampKeyGuard = true;
+  for (const type of ['keydown', 'keypress', 'keyup']) {
+    window.addEventListener(type, (e) => {
+      if (!e.isTrusted) return;
+      e.stopImmediatePropagation();
+      e.preventDefault();
+      // Space is the app's play / pause: handed to it.
+      if (type === 'keydown' && e.key === ' ' && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        try { window.nsh && window.nsh.postMessage(JSON.stringify({ key: 'space' })); } catch (_) {}
+      }
+    }, true);
+  }
+}
+"#;
+
 fn hidden_page(app: &'static App, s: Slot) -> impl IntoElement {
+    let script = crate::blocker::page_script(&format!("{KEY_GUARD}\n{}", app.boot));
     crate::blocker::web_view(move || s.url.get())
         .element_ref(&s.el)
         .incognito(false)
         .user_agent(SAFARI.to_owned())
-        .injected_java_script_before_content(crate::blocker::page_script(app.boot))
-        .injected_java_script(crate::blocker::page_script(app.boot))
+        .injected_java_script_before_content(script.clone())
+        .injected_java_script(script)
         .absolute()
         .left(px(0.0))
         .top(px(0.0))

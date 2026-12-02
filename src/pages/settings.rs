@@ -1,13 +1,16 @@
 //! Settings: appearance, the color theme, language, the player, and what
 //! Anyamp is.
 
-use nsh_core::prelude::*;
+use nsh_core::{
+    element::desktop::{launch_at_login, set_launch_at_login},
+    prelude::*,
+};
 
 use super::scrolling;
 use crate::{
     settings::{self, LANGUAGES, PlayerMode, Theme},
     ui::{
-        controls::{Segment, card, page_header, segmented, separator},
+        controls::{Segment, card, dropdown, page_header, segmented, separator, switch_row},
         icons::Icon,
         tokens,
     },
@@ -35,10 +38,9 @@ pub fn page() -> impl IntoElement {
     let theme = move || settings::get(|s| s.theme);
     let language = move || settings::get(|s| s.language.clone().unwrap_or_default());
     let mode = move || settings::get(|s| s.player_mode);
-    let mut languages = vec![Segment { value: String::new(), label: Box::new(|| t!("settings.system")), icon: Some(Icon::Globe) }];
-    for (tag, name) in LANGUAGES {
-        languages.push(Segment { value: tag.to_owned(), label: Box::new(move || name.to_owned()), icon: None });
-    }
+    // The system's language first, then each language in its own name.
+    let mut languages = vec![(String::new(), t!("settings.system"))];
+    languages.extend(LANGUAGES.iter().map(|(tag, name)| (tag.to_string(), name.to_string())));
     scrolling(
         view()
             .max_w(px(820.0))
@@ -64,7 +66,9 @@ pub fn page() -> impl IntoElement {
                     .child(row(
                         t!("settings.language"),
                         t!("settings.language_help"),
-                        segmented(languages, language, |v: String| settings::update(|s| s.language = (!v.is_empty()).then_some(v))),
+                        dropdown(languages, language, t!("settings.language"), |v: String| {
+                            settings::update(|s| s.language = (!v.is_empty()).then_some(v))
+                        }),
                     ))
                     .child(separator())
                     .child(row(
@@ -78,7 +82,9 @@ pub fn page() -> impl IntoElement {
                             mode,
                             |m| settings::update(|s| s.player_mode = m),
                         ),
-                    )),
+                    ))
+                    // Only the desktops open apps at login.
+                    .child(when(|| os().is_desktop(), login_row)),
             )
             .child(card().p_5().child(super::themes::section()))
             .child(
@@ -117,8 +123,46 @@ pub fn page() -> impl IntoElement {
                 card()
                     .p_5()
                     .gap_2()
-                    .child(text("Anyamp 0.1.0").text_size(px(14.0)).font_weight(FontWeight::SEMIBOLD))
+                    .child(text(about_title()).text_size(px(14.0)).font_weight(FontWeight::SEMIBOLD))
                     .child(text(t!("settings.about")).text_size(px(12.5)).text_color(move || tokens::muted_foreground())),
             ),
     )
+}
+
+/// "Anyamp" and its version, as the app was built (`nsh.json`).
+fn about_title() -> String {
+    let info = app_info().unwrap_or_default();
+    let name = info.name.unwrap_or_else(|| "Anyamp".to_owned());
+    match info.version {
+        Some(version) => format!("{name} {version}"),
+        None => name,
+    }
+}
+
+/// Whether the system opens the app at login, where it can: read from the
+/// system each time the page shows (the user may change it there), set
+/// when the user turns it on or off here.
+fn login_row() -> impl IntoElement {
+    let on = signal(false);
+    let known = signal(false);
+    spawn(async move {
+        on.set(launch_at_login().await);
+        known.set(true);
+    });
+    when(move || known.get(), move || {
+        view().gap_5().child(separator()).child(switch_row(
+            t!("settings.launch_at_login"),
+            Some(t!("settings.launch_at_login_help")),
+            move || on.get(),
+            move |enabled| {
+                on.set(enabled);
+                spawn(async move {
+                    if set_launch_at_login(enabled).await.is_err() {
+                        on.set(!enabled);
+                        crate::ui::toast::error(t!("settings.launch_at_login_failed"));
+                    }
+                });
+            },
+        ))
+    })
 }

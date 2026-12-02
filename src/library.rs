@@ -287,6 +287,12 @@ fn local_id(key: &str) -> String {
     format!("local:{}", digest.iter().take(10).map(|b| format!("{b:02x}")).collect::<String>())
 }
 
+/// Whether a file is a song by its name (audio only: the folder scan
+/// leaves videos out, which are rarely music).
+pub(crate) fn is_song_name(name: &str) -> bool {
+    name.rsplit_once('.').is_some_and(|(_, ext)| AUDIO_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()))
+}
+
 fn is_audio(name: &str) -> bool {
     name.rsplit_once('.')
         .is_some_and(|(_, ext)| AUDIO_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()))
@@ -338,7 +344,6 @@ pub async fn import_local_tracks() -> Result<(usize, Vec<Track>), String> {
 /// The songs under `paths`, read with their tags (on a blocking thread).
 #[cfg(not(target_arch = "wasm32"))]
 fn scan(paths: Vec<std::path::PathBuf>, covers: Option<std::path::PathBuf>) -> Vec<Track> {
-    use lofty::file::TaggedFileExt;
     let mut files = Vec::new();
     let mut stack = paths;
     while let Some(path) = stack.pop() {
@@ -352,35 +357,40 @@ fn scan(paths: Vec<std::path::PathBuf>, covers: Option<std::path::PathBuf>) -> V
     }
     files.sort();
     let now = nsh_core::time::unix_ms() as u64;
-    files
-        .into_iter()
-        .filter_map(|path| {
-            let locator = path.to_str()?.to_owned();
-            let id = local_id(&locator);
-            let tagged = lofty::read_from_path(&path).ok();
-            let (title, artist, album, duration_ms) =
-                tagged.as_ref().map(read_tags).unwrap_or((None, String::new(), String::new(), None));
-            // The embedded cover, kept beside the app's data for rows and the bar.
-            let artwork = tagged.as_ref().and_then(|tagged| {
-                let picture = tagged.primary_tag().or_else(|| tagged.first_tag())?.pictures().first()?.clone();
-                let file = covers.as_ref()?.join(format!("{}.img", id.trim_start_matches("local:")));
-                std::fs::write(&file, picture.data()).ok()?;
-                Some(file.to_str()?.to_owned())
-            });
-            Some(Track {
-                id,
-                source: "local".into(),
-                title: title.unwrap_or_else(|| title_of(&locator)),
-                artist,
-                album,
-                duration_ms,
-                artwork,
-                locator,
-                added_ms: now,
-                entry: None,
-            })
-        })
-        .collect()
+    files.into_iter().filter_map(|path| track_from_file(&path, now, covers.as_deref())).collect()
+}
+
+/// The track a song file is, read with its tags; with `covers`, its
+/// embedded cover is kept there (beside the app's data, for rows and the
+/// bar). The same file is always the same track (its id is its path's).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn track_from_file(path: &std::path::Path, now: u64, covers: Option<&std::path::Path>) -> Option<Track> {
+    use lofty::file::TaggedFileExt;
+    let locator = path.to_str()?.to_owned();
+    let id = local_id(&locator);
+    let tagged = lofty::read_from_path(path).ok();
+    let (title, artist, album, duration_ms) =
+        tagged.as_ref().map(read_tags).unwrap_or((None, String::new(), String::new(), None));
+    let artwork = tagged.as_ref().and_then(|tagged| {
+        let picture = tagged.primary_tag().or_else(|| tagged.first_tag())?.pictures().first()?.clone();
+        let file = covers?.join(format!("{}.img", id.trim_start_matches("local:")));
+        if !file.exists() {
+            std::fs::write(&file, picture.data()).ok()?;
+        }
+        Some(file.to_str()?.to_owned())
+    });
+    Some(Track {
+        id,
+        source: "local".into(),
+        title: title.unwrap_or_else(|| title_of(&locator)),
+        artist,
+        album,
+        duration_ms,
+        artwork,
+        locator,
+        added_ms: now,
+        entry: None,
+    })
 }
 
 /// Asks for songs and copies them into the browser; how many were new,

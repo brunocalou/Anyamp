@@ -1,9 +1,10 @@
-//! Music on this device: files and folders the user adds. On the desktops a
+//! Music on this device: files and folders the user adds, and on the
+//! desktops every song in the user's folders ([`crate::local_scan`]). There a
 //! track is its file's path; on the web its bytes are copied into the
 //! browser's IndexedDB, so the library survives a reload.
 
 use super::{AuthKind, Engine, LocalFuture, Plugin};
-use crate::{library, model::Track, ui::icons::Icon};
+use crate::{model::Track, ui::icons::Icon};
 
 pub struct Local;
 
@@ -29,19 +30,10 @@ impl Plugin for Local {
     fn engine(&self) -> Engine {
         Engine::Audio
     }
+    /// The songs in the library and in the user's folders
+    /// ([`crate::local_scan`]) that match `query`.
     fn search(&self, query: String) -> LocalFuture<Result<Vec<Track>, String>> {
-        Box::pin(async move {
-            let query = query.to_lowercase();
-            Ok(library::tracks_untracked()
-                .into_iter()
-                .filter(|t| t.source == "local")
-                .filter(|t| {
-                    t.title.to_lowercase().contains(&query)
-                        || t.artist.to_lowercase().contains(&query)
-                        || t.album.to_lowercase().contains(&query)
-                })
-                .collect())
-        })
+        Box::pin(async move { Ok(crate::local_scan::filter(&query)) })
     }
     fn stream(&self, track: &Track) -> LocalFuture<Result<String, String>> {
         let locator = track.locator.clone();

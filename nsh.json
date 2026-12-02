@@ -13,7 +13,13 @@
       "NSAudioCaptureUsageDescription": "Anyamp listens to what its Spotify and YouTube pages play, to draw the visualizers and the DJ deck's meters from the real sound.",
       "NSAppTransportSecurity": {
         "NSAllowsArbitraryLoadsForMedia": true
-      }
+      },
+      "NSDesktopFolderUsageDescription": "Anyamp looks for songs in your folders to list them under Local in Search.",
+      "NSDocumentsFolderUsageDescription": "Anyamp looks for songs in your folders to list them under Local in Search.",
+      "NSDownloadsFolderUsageDescription": "Anyamp looks for songs in your folders to list them under Local in Search."
     }
+  },
+  "application": {
+    "quitMode": "explicit"
   }
 }

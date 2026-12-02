@@ -1,7 +1,7 @@
 # Anyamp
 
 A music player for local files and any provider through plugins, with playlists, classic and modern Winamp skins,
-color themes (presets, or your own) in system/light/dark, and English / Brazilian Portuguese. Built in Rust with
+color themes (presets, or your own) in system/light/dark, in English, Spanish, Brazilian Portuguese and Simplified Chinese. Built in Rust with
 [Native Shell (NSH)](https://github.com/longbridge/nsh): native AppKit on macOS, HTML on the web.
 
 ## Run
@@ -121,7 +121,9 @@ browser's Media Session does the same.
 
 ## Sources
 
-- **Local files**: add songs or folders (tags and covers are read with `lofty`). On the web, files are copied into the
+- **Local files**: add songs or folders (tags and covers are read with `lofty`). On the desktops, Search's Local tab also
+  lists every song in your home folder (Music, Downloads, Desktop, Documents and their subfolders; hidden, system and
+  code folders and files under 100 KB are skipped), found in the background and kept between runs. On the web, files are copied into the
   browser's IndexedDB.
 - **Spotify** (macOS): *Sign in to Spotify* opens Spotify's own sign-in page in a window; no developer app or key.
   Spotify's web player then runs hidden in Anyamp (`src/plugins/webapp.rs`): it plays the music (Premium needed), and

@@ -15,7 +15,6 @@ use nsh_core::{
     prelude::*,
     shader::Shader,
 };
-use nsh_base::{SelectEntry, SelectItem, SelectValue, select};
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -27,6 +26,7 @@ use crate::{
     settings,
     shell::STAGE_TOP,
     ui::{
+        controls::dropdown,
         icons::{Icon, icon},
         motion, tokens,
     },
@@ -351,57 +351,16 @@ pub fn page() -> impl IntoElement {
 /// shaders draw), in one list.
 fn effect_select(chosen: impl Fn() -> Effect + Copy + 'static) -> impl IntoElement {
     let gpu = shaders_available();
-    let items: Vec<SelectItem> = CLASSIC
+    let choices = CLASSIC
         .iter()
         .chain(GPU.iter().filter(|_| gpu))
-        .map(|e| SelectItem::new(e.key(), e.label()))
+        .map(|e| (e.key().to_owned(), e.label()))
         .collect();
-    select()
-        .items(items)
-        .value(move || SelectValue::from(chosen().key()))
-        .accessibility_label(t!("video.effect"))
-        .offset(px(4.0))
-        .popup_style(|s| {
-            s.p_1()
-                .min_w(px(180.0))
-                .rounded(px(10.0))
-                .bg(move || tokens::popover())
-                .border_1()
-                .border_color(move || tokens::border())
-                .shadow_xl()
-        })
-        .item_class("focus:bg-accent")
-        .item_style(|s| s.h(px(30.0)).px_2().rounded(px(6.0)).flex_row().items_center().cursor_pointer())
-        .render_item(move |entry: &SelectEntry| {
-            let value = entry.value.clone();
-            view()
-                .flex_row()
-                .items_center()
-                .gap_3()
-                .child(text(entry.title.clone()).text_size(px(13.0)).font_weight(FontWeight::MEDIUM))
-                .child(when(move || chosen().key() == value.as_ref(), || icon(Icon::Check, 14.0)))
-        })
-        .on_change(|v: &Option<SharedString>| {
-            if let Some(e) = v.as_deref().and_then(Effect::from_key) {
-                settings::update(|s| s.video_effect = e);
-            }
-        })
-        .trigger(
-            view()
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .h(px(32.0))
-                .pl_3()
-                .pr_2()
-                .rounded(move || tokens::radius_sm())
-                .bg(move || tokens::muted())
-                .cursor_pointer()
-                .hover(|s| s.bg(move || tokens::hover()))
-                .focus_visible(|s| s.outline(px(2.0)).outline_color(move || tokens::ring()))
-                .child(text(move || chosen().label()).text_size(px(13.0)).font_weight(FontWeight::MEDIUM).number_of_lines(1))
-                .child(icon(Icon::ChevronDown, 14.0).text_color(move || tokens::muted_foreground())),
-        )
+    dropdown(choices, move || chosen().key().to_owned(), t!("video.effect"), |v| {
+        if let Some(e) = Effect::from_key(&v) {
+            settings::update(|s| s.video_effect = e);
+        }
+    })
 }
 
 /// The sound's energies as animated values: set about 30 times a second,
