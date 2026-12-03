@@ -6,6 +6,12 @@
       "runtimeExecutable": "python3",
       "runtimeArgs": ["-m", "http.server", "8799", "--bind", "127.0.0.1", "--directory", ".nsh/out/Anyamp"],
       "port": 8799
+    },
+    {
+      "name": "anyamp-site-dev",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["--prefix", "../any-amp-site", "run", "dev", "--", "--port", "5173", "--strictPort"],
+      "port": 5173
     }
   ]
 }
