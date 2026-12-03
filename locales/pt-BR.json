@@ -217,7 +217,11 @@
     "player_help": "A skin do Winamp veste só o player; o resto do app mantém o próprio visual.",
     "scale": "Tamanho da janela do Winamp",
     "show_folder": "Mostrar pasta",
-    "subtitle": "Skins clássicas e modernas do Winamp para o player."
+    "subtitle": "Skins clássicas e modernas do Winamp para o player.",
+    "installed_many": "%{count} skins instaladas",
+    "reload": "Recarregar",
+    "reloaded": "%{count} skins recarregadas da pasta",
+    "reloaded_one": "1 skin recarregada da pasta"
   },
   "sources": {
     "needs_setup": "Precisa configurar",

@@ -373,8 +373,14 @@ fn peak(c: vec2f) -> f32 {
 }
 
 // The land: triangles between the vertices of a unit grid, so the
-// mountains are faceted and the grid's lines are their edges.
-fn terrain(x: f32, z: f32) -> f32 {
+// mountains are faceted and the grid's lines are their edges. Its height
+// and its slope along x and z (each triangle is flat, so the slope is
+// exact and the shading needs no more samples).
+fn land(x: f32, z: f32) -> vec3f {
+    // Every vertex of the road's cells is flat: nothing to sample there.
+    if (abs(x) < ROAD * CELL) {
+        return vec3f(0.0);
+    }
     let g = vec2f(x, z) / CELL;
     let c = floor(g);
     let f = g - c;
@@ -382,10 +388,14 @@ fn terrain(x: f32, z: f32) -> f32 {
     let h11 = peak(c + vec2f(1.0, 1.0));
     if (f.x > f.y) {
         let h10 = peak(c + vec2f(1.0, 0.0));
-        return h00 + (h10 - h00) * f.x + (h11 - h10) * f.y;
+        return vec3f(h00 + (h10 - h00) * f.x + (h11 - h10) * f.y, (h10 - h00) / CELL, (h11 - h10) / CELL);
     }
     let h01 = peak(c + vec2f(0.0, 1.0));
-    return h00 + (h11 - h01) * f.x + (h01 - h00) * f.y;
+    return vec3f(h00 + (h11 - h01) * f.x + (h01 - h00) * f.y, (h11 - h01) / CELL, (h01 - h00) / CELL);
+}
+
+fn terrain(x: f32, z: f32) -> f32 {
+    return land(x, z).x;
 }
 
 // How much of a pixel `fp` wide a line `d` away, `w` pixels thick, covers.
@@ -410,12 +420,15 @@ fn shade(uv: vec2f) -> vec4f {
     let dusk = brand(0.5) * 0.32;
     var col = mix(dusk, vec3f(0.006, 0.002, 0.02), smoothstep(0.0, 0.45, above));
     col += brand(0.0) * 0.05 * smoothstep(0.6, 0.1, above);
-    let cq = vec2f(p.x * 1.6 + t * 0.01, above * 5.0);
-    let cloud = smoothstep(0.45, 0.85, fbm2(cq * vec2f(1.5, 2.5), 5)) * smoothstep(0.0, 0.08, above) * smoothstep(0.5, 0.15, above);
-    col += neon(0.5) * cloud * 0.35;
+    // (The haze and the stars only where they show.)
+    if (above > 0.0 && above < 0.5) {
+        let cq = vec2f(p.x * 1.6 + t * 0.01, above * 5.0);
+        let cloud = smoothstep(0.45, 0.85, fbm2(cq * vec2f(1.5, 2.5), 5)) * smoothstep(0.0, 0.08, above) * smoothstep(0.5, 0.15, above);
+        col += neon(0.5) * cloud * 0.35;
+    }
     let sp = p * 90.0;
     let cell = floor(sp);
-    if (hash12(cell) > 0.965) {
+    if (above > 0.05 && hash12(cell) > 0.965) {
         let twinkle = 0.4 + 0.6 * sin(t * (1.0 + hash12(cell + 7.0) * 3.0) + hash12(cell + 3.0) * TAU);
         col += vec3f(0.9, 0.85, 1.0) * smoothstep(0.12, 0.0, length(fract(sp) - 0.5)) * (0.2 + uniforms.high * 0.8) * twinkle * smoothstep(0.05, 0.3, above);
     }
@@ -434,17 +447,21 @@ fn shade(uv: vec2f) -> vec4f {
     col += neon(0.5) * exp(-max(sd - radius, 0.0) * 7.0) * (0.14 + uniforms.bass * 0.3);
 
     // The land, marched as a height field all the way to the horizon.
+    // Over the road (flat, the mountains beyond its edge) no land is
+    // nearer than the point's height or the road's edge, so the march
+    // strides that far there at once.
     var dist = 0.1;
     var hit = false;
     if (rd.y < 0.45) {
-        for (var i = 0; i < 180; i++) {
+        for (var i = 0; i < 120; i++) {
             let pos = ro + rd * dist;
             let d = pos.y - terrain(pos.x, pos.z);
             if (d < 0.0015 * dist) {
                 hit = true;
                 break;
             }
-            dist += max(d * 0.5, 0.004 * dist + 0.01);
+            let clear = min(pos.y, ROAD * CELL - abs(pos.x));
+            dist += max(max(d * 0.5, clear), 0.004 * dist + 0.01);
             if (dist > 420.0 || (rd.y > 0.0 && pos.y > 40.0)) {
                 break;
             }
@@ -458,9 +475,9 @@ fn shade(uv: vec2f) -> vec4f {
     }
     if (hit) {
         let pos = ro + rd * dist;
-        let h = terrain(pos.x, pos.z);
-        let k = 0.01;
-        let n = normalize(vec3f(terrain(pos.x - k, pos.z) - terrain(pos.x + k, pos.z), 2.0 * k, terrain(pos.x, pos.z - k) - terrain(pos.x, pos.z + k)));
+        let l = land(pos.x, pos.z);
+        let h = l.x;
+        let n = normalize(vec3f(-l.y, 1.0, -l.z));
         // How far one pixel across and one down move the point on the
         // land's face (its plane), in cells: the footprint of each family
         // of lines, exact however the face leans, so lines stay as thin
@@ -503,6 +520,19 @@ fn shade(uv: vec2f) -> vec4f {
     return finish(col, uv);
 }
 "#;
+
+/// The fraction of the screen's pixels an effect is drawn at
+/// (`render_scale`), stretched over the stage: the soft ones (the aurora's
+/// curtains, the tunnel's glow) look the same at half the pixels, a quarter
+/// of the GPU's work; the ones drawn with thin lines keep more of them.
+/// `nsh.scale` reports the pixels drawn, so lines stay as thin as asked.
+pub fn render_scale(effect: Effect) -> f32 {
+    match effect {
+        Effect::Aurora | Effect::Warp => 0.5,
+        Effect::Ribbons | Effect::Horizon => 0.75,
+        _ => 1.0,
+    }
+}
 
 fn source(effect: Effect) -> Option<&'static str> {
     Some(match effect {

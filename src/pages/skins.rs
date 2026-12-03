@@ -110,7 +110,7 @@ pub fn page() -> impl IntoElement {
                 vec![
                     when(|| skins::busy(), || spinner(18.0)).into_element(),
                     button(t!("skins.install"), Some(Icon::Upload), Variant::Brand, Size::Md, || {
-                        spawn(skins::install_dialog());
+                        crate::ui::root::spawn_task(skins::install_dialog());
                     })
                     .into_element(),
                 ],
@@ -176,7 +176,7 @@ pub fn page() -> impl IntoElement {
                             .text_size(px(12.5))
                             .text_color(move || tokens::muted_foreground()),
                     )
-                    .child(folder_button()),
+                    .child(folder_buttons()),
             )
             .child(dynamic(move || {
                 let list = installed.get();
@@ -195,19 +195,26 @@ pub fn page() -> impl IntoElement {
     )
 }
 
-/// Opens the skins folder in Finder (the desktops).
-fn folder_button() -> Option<AnyElement> {
+/// Opens the skins folder in Finder, and reads it again after the user
+/// changed its files there (the desktops).
+fn folder_buttons() -> Option<AnyElement> {
     #[cfg(not(target_arch = "wasm32"))]
     {
         Some(
-            button(t!("skins.show_folder"), Some(Icon::Folder), Variant::Ghost, Size::Sm, || {
-                if let Some(dir) = crate::blobs::folder("Skins") {
-                    spawn(async move {
-                        let _ = open_path(dir).await;
-                    });
-                }
-            })
-            .into_element(),
+            view()
+                .flex_row()
+                .gap_2()
+                .child(button(t!("skins.reload"), Some(Icon::Refresh), Variant::Ghost, Size::Sm, || {
+                    crate::ui::root::spawn_task(skins::reload());
+                }))
+                .child(button(t!("skins.show_folder"), Some(Icon::Folder), Variant::Ghost, Size::Sm, || {
+                    if let Some(dir) = crate::blobs::folder("Skins") {
+                        spawn(async move {
+                            let _ = open_path(dir).await;
+                        });
+                    }
+                }))
+                .into_element(),
         )
     }
     #[cfg(target_arch = "wasm32")]

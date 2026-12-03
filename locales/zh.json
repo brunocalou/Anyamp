@@ -217,7 +217,11 @@
     "player_help": "Winamp 皮肤只改变播放器的外观，应用的其他部分保持原样。",
     "scale": "Winamp 窗口大小",
     "show_folder": "显示文件夹",
-    "subtitle": "适用于播放器的经典和现代 Winamp 皮肤。"
+    "subtitle": "适用于播放器的经典和现代 Winamp 皮肤。",
+    "installed_many": "已安装 %{count} 个皮肤",
+    "reload": "重新载入",
+    "reloaded": "已从文件夹重新载入 %{count} 个皮肤",
+    "reloaded_one": "已从文件夹重新载入 1 个皮肤"
   },
   "sources": {
     "needs_setup": "需要设置",

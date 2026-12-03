@@ -16,6 +16,12 @@ scripts/deploy-web.sh        # build the web version and publish it to Cloudflar
 scripts/release.sh           # build macOS, Windows and Linux, sign and publish the update (below)
 ```
 
+Anyamp builds with NSH's nightly (`main`): its crates come from Git at the commit `Cargo.toml` pins, and the `nsh`
+CLI must be the nightly built from that same commit (`nsh upgrade nightly`; `nsh --version` shows it). When the
+nightly moves on, upgrade the CLI and move every `rev` in `Cargo.toml` to its commit together. NSH's runners take
+exactly the platform-crate features `Cargo.toml` turns on (`svg`, `updater`, `net`, `media`, ...), so a runtime
+feature the app needs is listed there.
+
 ## Releases and updates
 
 The desktop apps update themselves with NSH's updater (`nsh.json` `"updater"`): a little after it starts and every
@@ -212,7 +218,9 @@ main window, equalizer and playlist editor, docked, and every classic control wo
 The equalizer, balance and visualizer act on Anyamp's own audio engine (`src/audio/`): on macOS a decode thread
 (symphonia) feeds the output device (cpal) through the preamp, ten filters, balance and volume, with an FFT for the
 spectrum; on the web the same chain is a Web Audio graph. Spotify and YouTube
-play in their own web players, so the equalizer cannot reach them and their visualizer moves on its own.
+play in their own web players, so the equalizer cannot reach them. The visualizers still hear them: a Core Audio
+process tap on macOS (`src/audio/tap.rs`, after the user allows audio capture), WASAPI loopback of the output device
+on Windows (`src/audio/loopback.rs`, the device's whole mix, no permission); elsewhere their visualizer moves on its own.
 
 ### Modern skins (`.wal`)
 

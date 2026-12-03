@@ -217,7 +217,11 @@
     "player_help": "La skin de Winamp viste solo el reproductor; el resto de la app conserva su aspecto.",
     "scale": "Tamaño de la ventana de Winamp",
     "show_folder": "Mostrar carpeta",
-    "subtitle": "Skins clásicas y modernas de Winamp para el reproductor."
+    "subtitle": "Skins clásicas y modernas de Winamp para el reproductor.",
+    "installed_many": "Se instalaron %{count} skins",
+    "reload": "Recargar",
+    "reloaded": "Se recargaron %{count} skins de la carpeta",
+    "reloaded_one": "Se recargó 1 skin de la carpeta"
   },
   "sources": {
     "needs_setup": "Falta configurar",

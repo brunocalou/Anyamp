@@ -118,12 +118,23 @@ pub fn live_running() -> bool {
     false
 }
 
+#[cfg(target_os = "windows")]
+mod loopback;
+
+/// What hears the system's sound for the visualizers: the process tap on
+/// macOS, the output device's loopback on Windows.
+#[cfg(target_os = "macos")]
+use tap as system;
+#[cfg(target_os = "windows")]
+use loopback as system;
+
 /// Listens (`true`) to what the web views play, for the visualizers: the
-/// system's process tap on macOS; nothing elsewhere.
+/// system's process tap on macOS, the output device's loopback on Windows;
+/// nothing elsewhere.
 pub fn listen(on: bool) {
-    #[cfg(target_os = "macos")]
-    tap::want(on);
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    system::want(on);
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let _ = on;
 }
 
@@ -139,33 +150,39 @@ pub enum Listening {
 }
 
 pub fn listening() -> Listening {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     {
-        if tap::hearing() {
+        if system::hearing() {
             return Listening::Hearing;
         }
-        match tap::running() {
+        match system::running() {
             Err(e) => Listening::Unavailable(e),
             Ok(_) => Listening::Waiting,
         }
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     Listening::Unavailable(String::new())
+}
+
+/// Whether listening needs the user's permission, which the system's
+/// settings give (macOS's "record audio from other apps").
+pub fn listening_needs_permission() -> bool {
+    cfg!(target_os = "macos")
 }
 
 /// What the web views play as heard by the system, when it is heard:
 /// `bars` levels and `points` samples, as [`spectrum`] and [`waveform`].
 pub fn heard(bars: usize, points: usize) -> Option<(Vec<f32>, Vec<f32>)> {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     {
-        if !tap::hearing() {
+        if !system::hearing() {
             return None;
         }
-        let s = tap::samples();
+        let s = system::samples();
         let wave = (0..points).map(|i| s[i * s.len() / points]).collect();
         Some((dsp::bars(&dsp::magnitudes(&s), bars), wave))
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = (bars, points);
         None

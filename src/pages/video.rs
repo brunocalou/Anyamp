@@ -318,7 +318,7 @@ pub fn page() -> impl IntoElement {
                     dynamic(move || {
                         let chosen = effect.get();
                         match shaders_available().then(|| shaders::program(chosen)).flatten() {
-                            Some(program) => untracked(move || gpu_stage(program, frame, energies)),
+                            Some(program) => untracked(move || gpu_stage(program, shaders::render_scale(chosen), frame, energies)),
                             None => untracked(move || {
                                 canvas(move || {
                                     let (w, h) = stage_size.get();
@@ -396,7 +396,7 @@ impl Energies {
 }
 
 /// The stage drawn by a shader effect's `program`.
-fn gpu_stage(program: Shader, frame: Signal<Frame>, e: Energies) -> AnyElement {
+fn gpu_stage(program: Shader, render_scale: f32, frame: Signal<Frame>, e: Energies) -> AnyElement {
     let still = move || player::status() != Status::Playing || reduce_motion();
     shader()
         .source(program)
@@ -409,6 +409,7 @@ fn gpu_stage(program: Shader, frame: Signal<Frame>, e: Energies) -> AnyElement {
         .uniform("beat", &e.beat)
         .uniform("travel", &e.travel)
         .paused(still)
+        .render_scale(render_scale)
         .absolute()
         .inset_0()
         .accessibility_elements_hidden(true)
@@ -444,7 +445,9 @@ fn source_label(frame: Signal<Frame>) -> impl IntoElement {
         .bg(black().opacity(0.45))
         .child(view().size(px(7.0)).rounded_full().bg(dot).transition_all().duration(motion::BASE))
         .child(text(line).text_size(px(12.0)).font_weight(FontWeight::MEDIUM).text_color(white().opacity(0.85)))
-        .child(when(move || source.get() == Source::StandIn, || {
+        // Only macOS asks for a permission (System Settings' audio
+        // capture); elsewhere there is nothing for the user to allow.
+        .child(when(move || source.get() == Source::StandIn && crate::audio::listening_needs_permission(), || {
             nsh_base::button()
                 .on_press(|| {
                     spawn(async {

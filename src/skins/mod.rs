@@ -439,15 +439,16 @@ fn unique_name(file_name: &str) -> String {
     name
 }
 
-/// Checks and installs a skin file, then makes it active.
-pub async fn install(file_name: String, bytes: Vec<u8>) -> Result<String, String> {
+/// Checks skin file `file_name` and copies it into the skins folder under
+/// a name of its own there; the skin's id.
+async fn add(file_name: String, bytes: Vec<u8>) -> Result<String, String> {
     let lower = file_name.to_ascii_lowercase();
     let check = bytes.clone();
     // A modern skin (also one named .wsz or .zip) installs as `.wal`.
     let modern = decode_off_thread(move || crate::wal::archive::Archive::read(&check).map(|a| a.is_modern()).unwrap_or(false))
         .await
         .unwrap_or(false);
-    if modern || lower.ends_with(".wal") {
+    let id = if modern || lower.ends_with(".wal") {
         let check = bytes.clone();
         match decode_off_thread(move || crate::wal::model::Model::load(&check).map(|_| ())).await {
             Some(Ok(())) => {}
@@ -455,75 +456,114 @@ pub async fn install(file_name: String, bytes: Vec<u8>) -> Result<String, String
             None => return Err(t!("skins.invalid", name = display_name(&file_name), reason = "")),
         }
         let base = std::path::Path::new(&file_name).file_name().and_then(|s| s.to_str()).unwrap_or("skin");
-        let id = unique_name(&format!("{}.wal", bare(base)));
-        blobs::put("Skins", &id, bytes).await?;
-        refresh().await;
-        activate(&id).await?;
-        return Ok(id);
-    }
-    let check = bytes.clone();
-    match decode_off_thread(move || wsz::parse(&check).map(|_| ())).await {
-        Some(Ok(())) => {}
-        Some(Err(wsz::SkinError::Modern)) => {
-            return Err(t!("skins.invalid", name = display_name(&file_name), reason = "modern skin"));
+        unique_name(&format!("{}.wal", bare(base)))
+    } else {
+        let check = bytes.clone();
+        match decode_off_thread(move || wsz::parse(&check).map(|_| ())).await {
+            Some(Ok(())) => {}
+            Some(Err(wsz::SkinError::Modern)) => {
+                return Err(t!("skins.invalid", name = display_name(&file_name), reason = "modern skin"));
+            }
+            Some(Err(e)) => return Err(t!("skins.invalid", name = display_name(&file_name), reason = e.to_string())),
+            None => return Err(t!("skins.invalid", name = display_name(&file_name), reason = "")),
         }
-        Some(Err(e)) => return Err(t!("skins.invalid", name = display_name(&file_name), reason = e.to_string())),
-        None => return Err(t!("skins.invalid", name = display_name(&file_name), reason = "")),
-    }
-    let id = unique_name(&file_name);
+        unique_name(&file_name)
+    };
     blobs::put("Skins", &id, bytes).await?;
-    refresh().await;
-    activate(&id).await?;
+    // Listed at once, so the next file of the same name takes another.
+    store().installed.update(|list| list.push(Installed { id: id.clone(), name: display_name(&id) }));
     Ok(id)
+}
+
+/// Installs skin files, every one of them, then makes the last one that
+/// installed active and shows the Winamp player. Run it where it outlives
+/// the view that started it ([`crate::ui::root::spawn_task`]): activating a
+/// skin rebuilds the player, and may leave the page.
+pub async fn install_all(files: Vec<(String, Vec<u8>)>) {
+    if files.is_empty() {
+        return;
+    }
+    let s = store();
+    s.busy.set(true);
+    let mut added = Vec::new();
+    for (name, bytes) in files {
+        match add(name, bytes).await {
+            Ok(id) => added.push(id),
+            Err(e) => toast::error(e),
+        }
+    }
+    refresh().await;
+    s.busy.set(false);
+    let Some(last) = added.last().cloned() else { return };
+    match added.as_slice() {
+        [one] => toast::success(t!("skins.installed", name = display_name(one))),
+        many => toast::success(t!("skins.installed_many", count = many.len())),
+    }
+    match activate(&last).await {
+        Ok(()) => settings::update(|s| s.player_mode = settings::PlayerMode::Winamp),
+        Err(e) => toast::error(e),
+    }
 }
 
 /// Asks for skin files and installs them.
 pub async fn install_dialog() {
-    let picked = pick().await;
-    let mut installed = 0;
-    for (name, bytes) in picked {
-        match install(name.clone(), bytes).await {
-            Ok(id) => {
-                installed += 1;
-                toast::success(t!("skins.installed", name = display_name(&id)));
-            }
-            Err(e) => toast::error(e),
-        }
-    }
-    if installed > 0 {
-        settings::update(|s| s.player_mode = settings::PlayerMode::Winamp);
-    }
+    install_all(pick().await).await;
 }
 
-/// Installs skins dropped on the window (`file:` URLs).
+/// Installs skins dropped on a window (`file:` URLs).
 pub async fn install_dropped(uris: Vec<String>) {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let mut installed = 0;
-        for uri in uris {
-            let path = uri.strip_prefix("file://").unwrap_or(&uri);
-            let path = urlencoding::decode(path).map(|p| p.into_owned()).unwrap_or_else(|_| path.to_owned());
-            let name = path.rsplit('/').next().unwrap_or("skin.wsz").to_owned();
-            let lower = name.to_ascii_lowercase();
-            if !(lower.ends_with(".wsz") || lower.ends_with(".zip") || lower.ends_with(".wal")) {
-                continue;
-            }
-            let read = blocking(move || std::fs::read(path)).await;
-            let Ok(Ok(bytes)) = read else { continue };
-            match install(name, bytes).await {
-                Ok(id) => {
-                    installed += 1;
-                    toast::success(t!("skins.installed", name = display_name(&id)));
-                }
-                Err(e) => toast::error(e),
-            }
-        }
-        if installed > 0 {
-            settings::update(|s| s.player_mode = settings::PlayerMode::Winamp);
-        }
+        let paths: Vec<String> = uris
+            .into_iter()
+            .map(|uri| {
+                let path = uri.strip_prefix("file://").unwrap_or(&uri);
+                urlencoding::decode(path).map(|p| p.into_owned()).unwrap_or_else(|_| path.to_owned())
+            })
+            .filter(|path| {
+                let lower = path.to_ascii_lowercase();
+                lower.ends_with(".wsz") || lower.ends_with(".zip") || lower.ends_with(".wal")
+            })
+            .collect();
+        let files = blocking(move || {
+            paths
+                .into_iter()
+                .filter_map(|path| {
+                    let name = std::path::Path::new(&path).file_name()?.to_str()?.to_owned();
+                    Some((name, std::fs::read(&path).ok()?))
+                })
+                .collect::<Vec<_>>()
+        })
+        .await
+        .unwrap_or_default();
+        install_all(files).await;
     }
     #[cfg(target_arch = "wasm32")]
     let _ = uris;
+}
+
+/// Reads the skins folder again, as files were added, removed or changed
+/// there by hand: the list and every preview anew, and the active skin
+/// loaded again (or put away, when its file is gone).
+pub async fn reload() {
+    let s = store();
+    s.previews.set(HashMap::new());
+    refresh().await;
+    if let Some(id) = untracked(active_id) {
+        if s.installed.with_untracked(|list| list.iter().any(|i| i.id == id)) {
+            if let Err(e) = activate(&id).await {
+                toast::error(e);
+            }
+        } else {
+            s.modern.set(None);
+            s.active.set(None);
+            settings::update(|st| {
+                st.active_skin = None;
+                st.player_mode = settings::PlayerMode::Modern;
+            });
+        }
+    }
+    toast::success(crate::ui::counted("skins.reloaded", s.installed.with_untracked(Vec::len)));
 }
 
 #[cfg(not(target_arch = "wasm32"))]

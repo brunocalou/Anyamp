@@ -63,6 +63,16 @@ fn state() -> State {
     })
 }
 
+/// Debug builds' probe (`ANYAMP_PROBE="search-ui:youtube|query"`): searches
+/// `query` in `source` as the page does when the user types it.
+#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+pub fn probe(source: &str, query: &str) {
+    let s = state();
+    s.source.set(SharedString::from(source.to_owned()));
+    s.liked.set(false);
+    s.query.set(query.to_owned());
+}
+
 pub fn page() -> impl IntoElement {
     let State { query, source, liked, results, searched, generation } = state();
     let tracks = computed(move || match results.get() {
@@ -149,9 +159,16 @@ pub fn page() -> impl IntoElement {
             if !current() {
                 return;
             }
+            let id = plugin.id();
             let answer = match plugin.search(q).await {
-                Ok(t) => Results::Done(t),
-                Err(e) => Results::Failed(e),
+                Ok(t) => {
+                    log::info!("search {id}: {} results", t.len());
+                    Results::Done(t)
+                }
+                Err(e) => {
+                    log::warn!("search {id}: {e}");
+                    Results::Failed(e)
+                }
             };
             if current() {
                 results.set(answer);

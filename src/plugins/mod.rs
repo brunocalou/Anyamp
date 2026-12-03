@@ -520,6 +520,18 @@ fn probe() {
             });
             continue;
         }
+        if id == "search-ui" {
+            // `search-ui:youtube|query`: the Search page's own search, as typed there.
+            let (source, q) = query.split_once('|').unwrap_or(("youtube", query));
+            let (source, q) = (source.to_owned(), q.to_owned());
+            crate::ui::root::spawn_task(async move {
+                timer(std::time::Duration::from_secs(2)).await;
+                crate::shell::go(crate::shell::Route::Search);
+                timer(std::time::Duration::from_secs(1)).await;
+                crate::pages::search::probe(&source, &q);
+            });
+            continue;
+        }
         if id == "signin" {
             // `signin:soundcloud`: opens that web app's sign-in window, logs how it ends.
             let Some(app) = webapp::apps().into_iter().find(|a| a.id == query) else { continue };

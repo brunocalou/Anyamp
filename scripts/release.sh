@@ -86,12 +86,20 @@ fi
 rm -rf "$OUT"
 mkdir -p "$OUT/build" "$OUT/publish" "$OUT/previous"
 
+# NSH: the nightly built from the commit Cargo.toml pins NSH's crates at (README, "Run").
+NSH_REV=$(grep -m1 -o 'rev = "[0-9a-f]*"' Cargo.toml | cut -d'"' -f2)
+if [[ -z "$NSH_REV" ]] || ! nsh --version | grep -q "${NSH_REV:0:7}"; then
+  echo "nsh ($(nsh --version)) is not the nightly built from Cargo.toml's rev ${NSH_REV:-?}:" >&2
+  echo "run nsh upgrade nightly, then move every rev in Cargo.toml to its commit" >&2
+  exit 1
+fi
+
 # Build every platform. nsh names the update archives <name>-<version>-<os>-<arch>.<ext>.
 for target in $TARGETS; do
   echo "==> Building $target"
   mkdir -p "$OUT/build/$target"
   if [[ "$target" == linux ]]; then
-    docker build --quiet --platform linux/amd64 -t anyamp-linux-build scripts/linux >/dev/null
+    docker build --quiet --platform linux/amd64 --build-arg NSH_REV="$NSH_REV" -t anyamp-linux-build scripts/linux >/dev/null
     docker run --rm --platform linux/amd64 \
       -v "$ROOT":/src:ro -v anyamp-linux-work:/work -v anyamp-linux-cargo:/opt/cargo/registry \
       -v "$OUT/build/linux":/out anyamp-linux-build

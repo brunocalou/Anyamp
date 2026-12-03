@@ -355,7 +355,7 @@ fn shell() -> impl IntoElement {
         .flex_row()
         .on_file_drop(|e: &FileDropEvent| {
             let uris = e.uris.clone();
-            spawn(skins::install_dropped(uris));
+            crate::ui::root::spawn_task(skins::install_dropped(uris));
         })
         .child(when(move || width.get() != Width::Phone, move || sidebar(move || compact.get())))
         .child(

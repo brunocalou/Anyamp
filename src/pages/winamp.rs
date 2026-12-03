@@ -26,7 +26,9 @@ use crate::{
     ui::{
         button::{Size, Variant, button},
         icons::Icon,
-        motion, toast, tokens,
+        motion,
+        steady::steady_image,
+        toast, tokens,
     },
 };
 
@@ -184,15 +186,15 @@ fn sprite(src: Option<ImageSrc>, s: f32, x: f32, y: f32, w: f32, h: f32) -> View
     }
 }
 
-/// A sprite whose image follows a signal (a state, a frame).
+/// A sprite whose image follows a signal (a state, a frame), with no blink
+/// as it changes.
 fn sprite_bound(src: impl Fn() -> Option<ImageSrc> + 'static, s: f32, x: f32, y: f32, w: f32, h: f32) -> View {
-    view()
+    steady_image(move || src().unwrap_or_else(|| ImageSrc::from("")))
         .absolute()
         .left(px(x * s))
         .top(px(y * s))
         .w(px(w * s))
         .h(px(h * s))
-        .child(image(move || src().unwrap_or_else(|| ImageSrc::from(""))).size_full())
 }
 
 /// A pressable area of the skin: its `up` sprite, and its `down` sprite
@@ -244,9 +246,9 @@ fn skin_toggle(
         .selected(on)
         .accessibility_label(label)
         .on_press(move || on_press())
-        .child(image(move || up().unwrap_or_else(|| ImageSrc::from(""))).absolute().inset_0())
+        .child(steady_image(move || up().unwrap_or_else(|| ImageSrc::from(""))).absolute().inset_0())
         .child(
-            image(move || down().unwrap_or_else(|| ImageSrc::from("")))
+            steady_image(move || down().unwrap_or_else(|| ImageSrc::from("")))
                 .absolute()
                 .inset_0()
                 .opacity(0.0)
@@ -295,7 +297,7 @@ fn skin_slider(
         .absolute()
         .w(px(tw * s))
         .h(px(th * s))
-        .child(image(move || thumb().unwrap_or_else(|| ImageSrc::from(""))).absolute().inset_0())
+        .child(steady_image(move || thumb().unwrap_or_else(|| ImageSrc::from(""))).absolute().inset_0())
         .child(thumb_pressed.map(|src| image(src).absolute().inset_0().opacity(0.0).style_when(dragging, |st| st.opacity(1.0))));
     let thumb_view = match axis {
         Axis::X => thumb_view.left(px(0.0)).top(px(offset * s)).bind_translate_x(&clamped),
@@ -338,6 +340,12 @@ fn skin_slider(
 /// Text in the skin's font, clipped to `w` skin pixels.
 fn skin_text(skin: Rc<Skin>, s: f32, (x, y, w): (f32, f32, f32), value: impl Fn() -> String + 'static) -> View {
     let value = computed(value);
+    // The line drawn and its width; one view follows it (no blink as the
+    // time ticks).
+    let line = computed(move || {
+        let text = value.get();
+        if text.is_empty() { None } else { skin.text(&text) }
+    });
     view()
         .absolute()
         .left(px(x * s))
@@ -345,13 +353,12 @@ fn skin_text(skin: Rc<Skin>, s: f32, (x, y, w): (f32, f32, f32), value: impl Fn(
         .w(px(w * s))
         .h(px(6.0 * s))
         .overflow_hidden()
-        .child(dynamic(move || {
-            let text = value.get();
-            match skin.text(&text) {
-                Some((src, width)) if !text.is_empty() => image(src).w(px(width * s)).h(px(6.0 * s)).into_element(),
-                _ => view().into_element(),
-            }
-        }))
+        .child(
+            steady_image(move || line.get().map_or_else(|| ImageSrc::from(""), |(src, _)| src))
+                .w(move || px(line.with(|l| l.as_ref().map_or(0.0, |(_, width)| *width)) * s))
+                .h(px(6.0 * s))
+                .opacity(move || if line.with(Option::is_some) { 1.0_f32 } else { 0.0 }),
+        )
 }
 
 /// A pressable area the skin's background draws.
@@ -373,6 +380,8 @@ fn hit_area(s: f32, (x, y, w, h): (f32, f32, f32, f32), label: String, on_press:
 /// The skin's windows, made again when the skin or the scale changes.
 fn player(mover: Mover, scale: Memo<f32>, focused: Signal<bool>) -> View {
     view()
+        // Skins dropped on the player install too.
+        .on_file_drop(|e: &FileDropEvent| crate::ui::root::spawn_task(skins::install_dropped(e.uris.clone())))
         .child(dynamic(move || {
             let skin = skins::active();
             let s = scale.get();
@@ -549,7 +558,7 @@ fn no_skin(mover: Mover) -> impl IntoElement {
                 .gap_2()
                 .window_drag(false)
                 .child(button(t!("skins.install"), Some(Icon::Upload), Variant::Brand, Size::Md, || {
-                    spawn(skins::install_dialog());
+                    crate::ui::root::spawn_task(skins::install_dialog());
                 }))
                 .child(button(t!("player.modern"), None, Variant::Ghost, Size::Md, to_modern)),
         )

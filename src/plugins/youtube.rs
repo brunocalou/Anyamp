@@ -165,7 +165,15 @@ const BOOT: &str = r#"
     return v;
   };
   window.__anyamp = {
-    async search(q) { if (!await ready()) return []; const j = await call('search', { query: q, params: 'EgIQAQ==' }); return walk(j, 'videoRenderer', []).map(item).filter(v => v.id); },
+    // Search results come as `videoRenderer`s or, more and more (signed
+    // in), as lockups: `videos` reads both. An answer that is an error
+    // says so rather than passing for no results.
+    async search(q) {
+      if (!await ready()) throw new Error('YouTube did not load');
+      const j = await call('search', { query: q, params: 'EgIQAQ==' });
+      if (j && j.error) throw new Error(j.error.message || 'YouTube could not search');
+      return videos(j);
+    },
     async liked() { if (!await ready()) return []; return videos(await browseAll('VLLL')); },
     // The watch history, newest first, by day: [{ day, videos }]. Asked in
     // English, so the days' headers ("Today", "Monday", "Nov 3") read the

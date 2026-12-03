@@ -20,7 +20,7 @@ use crate::{
     player::{self, Status},
     settings::{self, Repeat},
     skins::ModernSkin,
-    ui::toast,
+    ui::{steady::steady_image, toast},
     wal::{
         engine::{Command, Engine, PlayerState, gui::{self, Tag}},
         maki::ObjId,
@@ -794,10 +794,13 @@ fn object(id: ObjId, focused: Signal<bool>) -> View {
     if clip {
         v = v.overflow_hidden();
     }
-    // What it draws.
+    // What it draws: made again when it draws something of another kind.
+    // Pictures that change (an animation's frames, a slider's thumb, text
+    // in a bitmap font) follow the look in the views already there, which
+    // keep the last picture until the next one is ready (`steady_image`).
+    let shape = computed(move || look.with(shape_of));
     v = v.child(dynamic(move || {
-        let key = look.with(|l| l.key.clone());
-        let _ = key;
+        let _ = shape.get();
         let content = look.with_untracked(|l| l.content.clone());
         untracked(move || content_view(id, content, look).into_element())
     }));
@@ -903,6 +906,28 @@ fn object(id: ObjId, focused: Signal<bool>) -> View {
     v
 }
 
+/// What kind of thing a look draws: equal shapes draw in the same views,
+/// whose pictures and places follow the look.
+fn shape_of(l: &Look) -> String {
+    match &l.content {
+        Content::Image(_) => "image".into(),
+        Content::Glyphs(..) => "glyphs".into(),
+        Content::Slider { track, thumb, .. } => format!("slider|{}|{}", track.is_some(), thumb.is_some()),
+        _ => format!("other|{}", l.key),
+    }
+}
+
+/// Where bitmap-font text of `w`×`h` sits in a look's box.
+fn glyphs_box(l: &Look, w: i32, h: i32, align: Align) -> [f32; 4] {
+    let (lw, lh) = (l.rect[2], l.rect[3]);
+    let left = match align {
+        Align::Left => 0,
+        Align::Center => (lw - w) / 2,
+        Align::Right => lw - w,
+    };
+    [left as f32, ((lh - h) / 2) as f32, w as f32, h as f32]
+}
+
 fn content_view(id: ObjId, content: Content, look: Signal<Look>) -> View {
     let _ = id;
     // What an object draws never takes the pointer itself: the object does,
@@ -916,22 +941,33 @@ fn content_view(id: ObjId, content: Content, look: Signal<Look>) -> View {
 fn drawing(content: Content, look: Signal<Look>) -> View {
     match content {
         Content::None => view(),
-        Content::Image(src) => view().absolute().inset_0().child(image(src).size_full()),
-        Content::Glyphs(src, w, h, align) => {
-            let lw = look.with_untracked(|l| l.rect[2]);
-            let lh = look.with_untracked(|l| l.rect[3]);
-            let left = match align {
-                Align::Left => 0,
-                Align::Center => (lw - w) / 2,
-                Align::Right => lw - w,
-            };
-            view()
-                .absolute()
-                .left(px(left as f32))
-                .top(px(((lh - h) / 2) as f32))
-                .w(px(w as f32))
-                .h(px(h as f32))
-                .child(image(src).size_full())
+        Content::Image(first) => steady_image(move || {
+            look.with(|l| match &l.content {
+                Content::Image(src) => src.clone(),
+                _ => first.clone(),
+            })
+        })
+        .absolute()
+        .inset_0(),
+        Content::Glyphs(first, w, h, align) => {
+            let first_box = look.with_untracked(|l| glyphs_box(l, w, h, align));
+            let at = computed(move || {
+                look.with(|l| match &l.content {
+                    Content::Glyphs(_, w, h, align) => glyphs_box(l, *w, *h, *align),
+                    _ => first_box,
+                })
+            });
+            steady_image(move || {
+                look.with(|l| match &l.content {
+                    Content::Glyphs(src, ..) => src.clone(),
+                    _ => first.clone(),
+                })
+            })
+            .absolute()
+            .left(move || px(at.with(|b| b[0])))
+            .top(move || px(at.with(|b| b[1])))
+            .w(move || px(at.with(|b| b[2])))
+            .h(move || px(at.with(|b| b[3])))
         }
         Content::Text(style) => {
             let t = text(style.text.clone())
@@ -955,18 +991,37 @@ fn drawing(content: Content, look: Signal<Look>) -> View {
                 .child(t.w_full())
         }
         Content::Slider { track, thumb, thumb_rect } => {
+            // The slider's parts as the look has them now (the first ones
+            // while the look turns into something else).
+            let part = move |first: ImageSrc, pick: fn(&Content) -> Option<&ImageSrc>| {
+                move || look.with(|l| pick(&l.content).cloned().unwrap_or_else(|| first.clone()))
+            };
+            let rect = computed(move || {
+                look.with(|l| match &l.content {
+                    Content::Slider { thumb_rect, .. } => *thumb_rect,
+                    _ => thumb_rect,
+                })
+            });
             let mut v = view().absolute().inset_0();
             if let Some(t) = track {
-                v = v.child(image(t).absolute().inset_0());
+                let track = part(t, |c| match c {
+                    Content::Slider { track, .. } => track.as_ref(),
+                    _ => None,
+                });
+                v = v.child(steady_image(track).absolute().inset_0());
             }
             if let Some(t) = thumb {
+                let thumb = part(t, |c| match c {
+                    Content::Slider { thumb, .. } => thumb.as_ref(),
+                    _ => None,
+                });
                 v = v.child(
-                    image(t)
+                    steady_image(thumb)
                         .absolute()
-                        .left(px(thumb_rect[0] as f32))
-                        .top(px(thumb_rect[1] as f32))
-                        .w(px(thumb_rect[2] as f32))
-                        .h(px(thumb_rect[3] as f32)),
+                        .left(move || px(rect.with(|r| r[0]) as f32))
+                        .top(move || px(rect.with(|r| r[1]) as f32))
+                        .w(move || px(rect.with(|r| r[2]) as f32))
+                        .h(move || px(rect.with(|r| r[3]) as f32)),
                 );
             }
             v
@@ -987,7 +1042,7 @@ fn vis_view(mode: i32, colors: Vec<[u8; 4]>, look: Signal<Look>) -> View {
         let (w, h) = look.with_untracked(|l| (l.rect[2].max(1) as u32, l.rect[3].max(1) as u32));
         levels.with(|(lv, wave)| draw_vis(mode, &colors, lv, wave, w, h))
     };
-    view().absolute().inset_0().child(image(frame).size_full())
+    steady_image(frame).absolute().inset_0()
 }
 
 fn draw_vis(mode: i32, colors: &[[u8; 4]], levels: &[f32], wave: &[f32], w: u32, h: u32) -> ImageSrc {
@@ -1169,6 +1224,8 @@ fn layout_root(win: &Win, focused: Signal<bool>) -> View {
     let look = look_of(win.layout);
     let layout = win.layout;
     view()
+        // Skins dropped on the player install too.
+        .on_file_drop(|e: &FileDropEvent| crate::ui::root::spawn_task(crate::skins::install_dropped(e.uris.clone())))
         // Where the pointer is, for scripts that ask (whatever it is over).
         .on_mouse_move(move |ev: &MouseEvent| {
             let (x, y) = (ev.position.x.0 as i32, ev.position.y.0 as i32);

@@ -8,6 +8,7 @@ pub mod icons;
 pub mod motion;
 pub mod root;
 pub mod slider;
+pub mod steady;
 pub mod toast;
 pub mod tokens;
 

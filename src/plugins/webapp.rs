@@ -311,6 +311,7 @@ fn sign_in_window(st: Store) -> impl IntoElement {
     };
     let title = t!("webapp.sign_in_title", name = app.name);
     let adopting = stored(false);
+    #[cfg(target_os = "macos")]
     let popups = stored(false);
     // Signed in: the session goes to the hidden pages.
     let adopt = move |title: String, storage: Option<(String, Value)>| {
@@ -343,9 +344,14 @@ fn sign_in_window(st: Store) -> impl IntoElement {
         .content(move || {
             let on_nav = title.clone();
             let on_message = title.clone();
-            // A clean slate each time: no account remembered from a last try.
+            // On macOS a clean slate each time (no account remembered from
+            // a last try), whose cookies `cookies::adopt` then copies to the
+            // hidden pages. Elsewhere nothing can copy them (WebView2 and
+            // WebKitGTK keep an incognito view's cookies to itself), so the
+            // window signs in within the hidden pages' own profile: the
+            // session is theirs the moment the provider sets it.
             let page = web_view(app.sign_in.to_owned())
-                .incognito(true)
+                .incognito(cfg!(target_os = "macos"))
                 .user_agent(SAFARI.to_owned())
                 .size_full()
                 .on_navigation_state_change(move |nav: &WebNavigation| {

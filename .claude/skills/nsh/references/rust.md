@@ -1,7 +1,8 @@
 # Writing an NSH app in Rust
 
-Start here for an app, or part of an app, written in Rust. Rust is the preferred mode: the whole app is native code,
-no JavaScript VM ships with it, and `cargo check` and `cargo test` cover the real UI.
+Start here for Rust code in an app: an nshm crate that TSX screens import ([mixed.md](mixed.md) covers the join), or
+a whole app in Rust. A whole Rust app is native code, no JavaScript VM ships with it, and `cargo check` and
+`cargo test` cover the real UI; choose it when the app's core is heavy computation or system work.
 
 - [rust-ui.md](rust-ui.md): the components of `nsh_base`, family by family.
 - [rust-testing.md](rust-testing.md): `cargo test` with `Headless`, `nsh test`, platform runs.
@@ -553,7 +554,6 @@ fn card(selected: Signal<bool>) -> impl IntoElement {
         .dark(|s| s.border_2())
         // App state.
         .style_when(selected, |s| s.bg(move || theme().accent))
-        .cursor_pointer()
         .child(
             text("Title")
                 .flex_1()
@@ -768,6 +768,15 @@ them. `cleanup(|| ..)` is for what NSH does not own, such as a socket or a handl
 
 **Do not make owned things in a loop of a long-lived owner.** A `spawn` from a listener lives until the owner goes, or
 until it ends by itself. A task that never ends started per press is a leak; hold it and cancel it, as above.
+
+## App files
+
+`nsh_core::data_dir()` returns the NSH app's directory for persistent files and matches
+`nsh_core::prelude::data_dir()` in components. `nsh_core::cache_dir()` returns the app's directory for files
+it can regenerate. Android defaults to `filesDir/nsh/<app id>` and `cacheDir/nsh/<app id>`.
+Read the paths on the engine thread and move the owned paths into background work. Handle `None`
+when a directory is unavailable, including on the web or when disk caching is disabled for the cache path.
+Create the directory before writing.
 
 ## Desktop
 

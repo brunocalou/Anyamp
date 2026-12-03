@@ -433,11 +433,11 @@ fn output(shared: &Arc<Shared>) -> Result<(), String> {
         .supported_output_configs()
         .map_err(|e| e.to_string())?
         .filter(|c| c.channels() >= 2 && c.sample_format() == cpal::SampleFormat::F32)
-        .find(|c| c.min_sample_rate().0 <= file_rate && file_rate <= c.max_sample_rate().0)
-        .map(|c| c.with_sample_rate(cpal::SampleRate(file_rate)))
+        .find(|c| c.min_sample_rate() <= file_rate && file_rate <= c.max_sample_rate())
+        .map(|c| c.with_sample_rate(file_rate))
         .or_else(|| device.default_output_config().ok())
         .ok_or("no output configuration")?;
-    let out_rate = config.sample_rate().0;
+    let out_rate = config.sample_rate();
     let out_channels = config.channels() as usize;
     let format = config.sample_format();
     let config: cpal::StreamConfig = config.into();
@@ -447,13 +447,13 @@ fn output(shared: &Arc<Shared>) -> Result<(), String> {
     let on_error = |e| log::error!("audio output: {e}");
     let stream = match format {
         cpal::SampleFormat::F32 => device.build_output_stream(
-            &config,
+            config,
             move |out: &mut [f32], _| dsp.fill(&callback_shared, out, out_channels, |v| v),
             on_error,
             None,
         ),
         cpal::SampleFormat::I16 => device.build_output_stream(
-            &config,
+            config,
             move |out: &mut [i16], _| dsp.fill(&callback_shared, out, out_channels, |v| (v * i16::MAX as f32) as i16),
             on_error,
             None,
