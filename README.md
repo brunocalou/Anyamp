@@ -35,7 +35,9 @@ Cloudflare account's credentials.
 To release:
 
 1. Raise `version` (semver) and `build` in `nsh.json`, and `version` in `Cargo.toml`.
-2. Write `release-notes/<version>.md`, and `release-notes/<version>.<es|pt-BR|zh>.md` for the other languages.
+2. Write `release-notes/<version>.md`, and `release-notes/<version>.<es|pt-BR|zh>.md` for the other languages,
+   as plain text under 600 characters: apps up to 0.2.2 show them in the system's alert, which cuts them there and
+   shows Markdown raw (from 0.2.3 NSH's update window shows them whole, as Markdown). `release.sh` checks it.
 3. Run `scripts/release.sh` (`--dry-run` builds and signs without publishing). On this Mac it builds macOS, cross-builds
    Windows, and builds Linux x86_64 in a Docker container (`scripts/linux/`), signs the manifest with the release key
    (`~/.config/anyamp/update.secret`, or `ANYAMP_UPDATE_KEY`), adds patches from the published version, uploads the

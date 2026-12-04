@@ -7,7 +7,8 @@
 #
 # Before a release: raise "version" (semver) and "build" in nsh.json (and Cargo.toml's version),
 # and write release-notes/<version>.md (what the update window shows), and, for the app's other
-# languages, release-notes/<version>.<tag>.md (es, pt-BR, zh): the window shows the user's.
+# languages, release-notes/<version>.<tag>.md (es, pt-BR, zh): the window shows the user's. Write
+# them as plain text under 600 characters: apps up to 0.2.2 show them in an alert (checked below).
 #
 # Needs: nsh; the cf CLI signed in to the Cloudflare account that owns the bucket (`cf auth login`);
 # the release key, ANYAMP_UPDATE_KEY or ~/.config/anyamp/update.secret (`nsh keygen`; nsh.json's
@@ -58,6 +59,18 @@ fetch() { curl -fsS --doh-url https://1.1.1.1/dns-query -A "Anyamp release" "$@"
 
 [[ -f "$KEY" ]] || fail "no release key at $KEY (set ANYAMP_UPDATE_KEY)"
 [[ -f "$NOTES" ]] || fail "write the release notes first: $NOTES"
+# Apps up to 0.2.2 ask in the system's alert, not NSH's update window: it shows the notes as plain
+# text and cuts them after 600 characters. Until no one is on those, every note reads well there:
+# no Markdown markup, short enough to show whole.
+for f in "$NOTES" release-notes/"$VERSION".*.md; do
+  [[ -f "$f" ]] || continue
+  python3 - "$f" <<'PY' || fail "$f: keep the notes plain text and under 600 characters (apps up to 0.2.2 show them in an alert)"
+import re, sys
+text = open(sys.argv[1], encoding="utf-8").read().strip()
+markup = re.search(r"\*\*|__|`|^#|\[[^\]]*\]\(", text, re.M)
+sys.exit(1 if markup or len(text) > 600 else 0)
+PY
+done
 if [[ " $TARGETS " == *" linux "* ]]; then
   docker info >/dev/null 2>&1 || fail "start Docker: the Linux build runs in a container"
 fi
