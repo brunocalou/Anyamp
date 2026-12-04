@@ -164,6 +164,21 @@ const BOOT: &str = r#"
     if (v && hooked !== v) { hooked = v; v.addEventListener('ended', () => { ended = true; }); v.addEventListener('playing', () => { ended = false; }); }
     return v;
   };
+  // The video the app opened this page for. YouTube's autoplay (and its
+  // up-next) moves the page to another video without reloading it: that
+  // one is not the app's, so it stays paused and the app's track reads as
+  // ended (the app moves on to its own queue).
+  const idOf = () => { try { return new URLSearchParams(location.search).get('v'); } catch (e) { return null; } };
+  const want = location.pathname === '/watch' ? idOf() : null;
+  const strayed = () => !!want && idOf() !== want;
+  setInterval(() => { try {
+    const v = video();
+    if (ended || (v && v.ended)) {
+      const cancel = document.querySelector('.ytp-autonav-endscreen-upnext-cancel-button');
+      if (cancel) cancel.click();
+    }
+    if (strayed()) { window.__anyampPaused = true; if (v && !v.paused) v.pause(); }
+  } catch (e) {} }, 200);
   window.__anyamp = {
     // Search results come as `videoRenderer`s or, more and more (signed
     // in), as lockups: `videos` reads both. An answer that is an error
@@ -293,10 +308,11 @@ const BOOT: &str = r#"
       const ad = !!(player && player.classList.contains('ad-showing'));
       if (ad) { const skip = document.querySelector('.ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern'); if (skip) skip.click(); }
       if (!v) return { ready: false };
+      if (strayed()) { if (!v.paused) v.pause(); return { ready: true, ad: false, playing: false, pos: 0, dur: null, ended: true }; }
       if (v.paused && !ended && !ad && v.currentTime < 0.5 && !window.__anyampPaused) v.play().catch(() => {});
       return { ready: true, ad, playing: !v.paused && !v.ended, pos: ad ? 0 : Math.round(v.currentTime * 1000), dur: (!ad && isFinite(v.duration)) ? Math.round(v.duration * 1000) : null, ended: ended || v.ended };
     },
-    play() { window.__anyampPaused = false; const v = hook(); if (v) v.play().catch(() => {}); return true; },
+    play() { if (strayed()) return true; window.__anyampPaused = false; const v = hook(); if (v) v.play().catch(() => {}); return true; },
     pause() { window.__anyampPaused = true; const v = hook(); if (v) v.pause(); return true; },
     seek(ms) { const v = hook(); if (v) v.currentTime = ms / 1000; return true; },
     volume(x) { const v = hook(); if (v) { v.muted = false; v.volume = Math.max(0, Math.min(1, x)); } return true; },
@@ -309,11 +325,16 @@ const BOOT: &str = r#"
       if (x < 0.07) { if (!v.paused) { window.__anyampHeld = true; v.pause(); } }
       else {
         v.playbackRate = Math.min(4, Math.max(0.0625, x));
-        if (window.__anyampHeld) { window.__anyampHeld = false; v.play().catch(() => {}); }
+        if (window.__anyampHeld) { window.__anyampHeld = false; if (!strayed()) v.play().catch(() => {}); }
       }
       return true;
     },
-    restart() { ended = false; window.__anyampPaused = false; const v = hook(); if (v) { v.currentTime = 0; v.play().catch(() => {}); } return true; },
+    // Plays `id` again from its start; a page YouTube moved on to another
+    // video opens `id` afresh (after answering).
+    restart(id) {
+      if (id && idOf() !== id) { setTimeout(() => location.replace('/watch?v=' + encodeURIComponent(id)), 0); return true; }
+      ended = false; window.__anyampPaused = false; const v = hook(); if (v) { v.currentTime = 0; v.play().catch(() => {}); } return true;
+    },
   };
 })();
 "#;
@@ -686,8 +707,10 @@ impl Plugin for YouTube {
             let script = match command {
                 RemoteCommand::Play(track) => {
                     let url = watch_url(&track.locator);
+                    // The page may hold another video than the one it was
+                    // opened for (YouTube's autoplay): `restart` checks.
                     if webapp::current_url(&WEB) == url {
-                        "window.__anyamp.restart()".to_owned()
+                        format!("window.__anyamp.restart({})", js(&track.locator))
                     } else {
                         webapp::navigate(&WEB, url);
                         return Ok(None);

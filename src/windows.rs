@@ -74,18 +74,6 @@ pub fn main<E: IntoElement + 'static>(content: impl Fn() -> E + 'static) -> impl
     content()
 }
 
-/// Whether the main window is on screen (tracked).
-pub fn main_visible() -> bool {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        main_ref().with(|m| m.as_ref().is_none_or(|w| w.state().is_none_or(|s| s.visible || s.minimized)))
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        true
-    }
-}
-
 /// Shows the main window and brings it forward.
 pub fn show_main() {
     #[cfg(not(target_arch = "wasm32"))]
@@ -97,5 +85,73 @@ pub fn show_main() {
 /// Ends the app.
 pub fn quit() {
     #[cfg(not(target_arch = "wasm32"))]
-    nsh_core::element::desktop::quit();
+    {
+        // The windows go at once: quitting closes only the app root's
+        // (invisible) window, so the others would stay on screen while
+        // the app stops.
+        if let Some(main) = main_ref().get_untracked() {
+            main.hide();
+        }
+        others().with_untracked(|o| o.iter().for_each(WindowRef::hide));
+        force_exit_soon();
+        nsh_core::element::desktop::quit();
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+thread_local! {
+    /// The app's windows besides the main one (the skins' players), in the
+    /// app's runtime (a window's ref holds signals: it goes with them).
+    static OTHERS: std::cell::Cell<Option<Signal<Vec<WindowRef>>>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn others() -> Signal<Vec<WindowRef>> {
+    OTHERS.with(|o| match o.get() {
+        Some(s) => s,
+        None => {
+            let s = crate::ui::root::run(|| signal(Vec::new()));
+            o.set(Some(s));
+            s
+        }
+    })
+}
+
+/// Counts `window` (a skin's, from its content) among the app's windows,
+/// hidden at once when the app quits, while it is open.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn track(window: WindowRef) {
+    let list = others();
+    list.update(|o| o.push(window.clone()));
+    cleanup(move || list.update(|o| o.retain(|w| *w != window)));
+}
+
+/// Quitting always ends the app: ⌘Q (and the Quit item) goes through
+/// [`quit`], and once the app starts quitting, however it does, the
+/// process ends within a few seconds even if something it stops (a
+/// provider's page, the audio) hangs.
+pub fn init() {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use nsh_core::element::desktop::{on_app_quit, on_quit_request};
+        on_quit_request(quit);
+        on_app_quit(|| {
+            force_exit_soon();
+            async {}
+        });
+    }
+}
+
+/// Ends the process in a few seconds, from a thread of its own, unless it
+/// ended by then: what stopping the app waits for is cut short.
+#[cfg(not(target_arch = "wasm32"))]
+fn force_exit_soon() {
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    STARTED.call_once(|| {
+        std::thread::spawn(|| {
+            std::thread::sleep(std::time::Duration::from_secs(3));
+            log::warn!("quitting took too long: ending the app");
+            std::process::exit(0);
+        });
+    });
 }

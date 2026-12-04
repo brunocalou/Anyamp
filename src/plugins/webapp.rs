@@ -257,17 +257,19 @@ if (!window.__anyampKeyGuard) {
     window.addEventListener(type, (e) => {
       if (!e.isTrusted) return;
       e.stopImmediatePropagation();
-      e.preventDefault();
-      // The player's keys are the app's: handed to it.
-      if (type !== 'keydown' || e.repeat) return;
       const mod = /Mac/.test(navigator.platform) ? e.metaKey : e.ctrlKey;
       const plain = !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey;
       const modOnly = mod && !e.altKey && !e.shiftKey;
+      // The player's keys are the app's: handed to it.
       let key = null;
       if (plain && e.key === ' ') key = 'space';
       else if (modOnly && e.key === 'ArrowRight') key = 'mod+right';
       else if (modOnly && e.key === 'ArrowLeft') key = 'mod+left';
-      if (key) {
+      // The app's other shortcuts (⌘Q, ⌘W, ...) go on to its menus: a key
+      // the page prevents is one the web view keeps.
+      if (mod && !key) return;
+      e.preventDefault();
+      if (key && type === 'keydown' && !e.repeat) {
         try { window.nsh && window.nsh.postMessage(JSON.stringify({ key })); } catch (_) {}
       }
     }, true);

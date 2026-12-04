@@ -63,6 +63,7 @@ pub fn App() -> impl IntoElement {
     backdrops::init();
     shell::init();
     updates::init();
+    windows::init();
     windows::main(|| {
         view()
             .flex_1()

@@ -69,14 +69,10 @@ fn to_modern() {
     crate::windows::show_main();
 }
 
-/// The Winamp player's close: with the app's window hidden, the app ends,
-/// as Winamp did; otherwise the modern player takes over in that window.
+/// The Winamp player's close (its button, ⌘W): the modern player takes
+/// over in the app's window, shown if it was hidden. Quitting is ⌘Q's.
 pub(crate) fn close_player() {
-    if untracked(crate::windows::main_visible) {
-        to_modern();
-    } else {
-        crate::windows::quit();
-    }
+    to_modern();
 }
 
 fn opts<R>(f: impl FnOnce(&WinampOptions) -> R) -> R {
@@ -467,6 +463,10 @@ fn own_window() -> impl IntoElement {
         .content(move || {
             let this = current_window();
             this.on_focus_change(move |f| focused.set(f));
+            crate::windows::track(this.clone());
+            // ⌘W closes the player as its close button does (the window has
+            // no system frame, so the system's Close does nothing).
+            on_key("mod+w", |_| close_player());
             raise_on_request(this);
             player(Mover::Window, scale, focused)
         })

@@ -1280,6 +1280,16 @@ fn skin_window(win: Win, _index: ReadSignal<usize>) -> impl IntoElement {
         .content(move || {
             let this = current_window();
             this.on_focus_change(move |f| focused.set(f));
+            crate::windows::track(this.clone());
+            // ⌘W closes the window as its close button does (it has no
+            // system frame, so the system's Close does nothing).
+            on_key("mod+w", move |_| {
+                if main {
+                    crate::pages::winamp::close_player();
+                } else {
+                    with(|e| gui::show_container(e, container, false));
+                }
+            });
             if main {
                 crate::pages::winamp::raise_on_request(this.clone());
             }
