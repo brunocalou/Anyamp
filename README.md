@@ -250,3 +250,17 @@ The implementation follows behavioral specifications written from studying the f
 Not supported: color themes (gamma sets) are not applied; hosted media library, video and AVS windows are empty;
 script popup menus close at once (a script waits for the choice, the UI cannot); a skin's custom mouse cursors are
 ignored because NSH has no custom cursors.
+
+## License
+
+Anyamp © 2026 Bruno Calou, under [CC BY-NC-SA 4.0](LICENSE)
+(Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International). You may use, share and change it if you:
+
+- give credit and link to the license,
+- do not use it for commercial purposes, and
+- share what you make from it under this same license.
+
+For anything else, ask: the author can grant other terms.
+
+Not covered, each under its own terms: the ad and tracker lists in `assets/blocker/` (© The EasyList authors, GPLv3 or
+CC BY-SA 3.0), the crates Anyamp is built with, and the Winamp skins you load, which belong to their authors.
