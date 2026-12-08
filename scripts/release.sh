@@ -18,7 +18,10 @@
 # macOS is built here (Apple silicon). Windows is cross-built by nsh (cargo-xwin): its executable
 # keeps the default Explorer icon and no installer is made, which need packaging on Windows. Linux
 # is built in a Linux x86_64 container (Docker: scripts/linux/), since nsh builds a Linux runner
-# for the machine it runs on; the first build takes a while, later ones reuse its caches.
+# for the machine it runs on; the first build takes a while, later ones reuse its caches (volumes:
+# the work folder, and Cargo's registry and Git checkouts. NSH's crates are built from that
+# checkout as path crates, which Cargo checks by their files' times: a checkout cloned again
+# each run would build all of NSH, and the app with it, again).
 # ANYAMP_TARGETS="macos windows" limits the platforms.
 #
 # Layout in the bucket:
@@ -114,7 +117,8 @@ for target in $TARGETS; do
   if [[ "$target" == linux ]]; then
     docker build --quiet --platform linux/amd64 --build-arg NSH_REV="$NSH_REV" -t anyamp-linux-build scripts/linux >/dev/null
     docker run --rm --platform linux/amd64 \
-      -v "$ROOT":/src:ro -v anyamp-linux-work:/work -v anyamp-linux-cargo:/opt/cargo/registry \
+      -v "$ROOT":/src:ro -v anyamp-linux-work:/work \
+      -v anyamp-linux-cargo:/opt/cargo/registry -v anyamp-linux-git:/opt/cargo/git \
       -v "$OUT/build/linux":/out anyamp-linux-build
   else
     nsh package --target "$target" -o "$OUT/build/$target"
