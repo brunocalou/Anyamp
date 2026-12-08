@@ -37,7 +37,7 @@ pub static WEB: super::webapp::App = super::webapp::App {
 const BOOT: &str = r#"
 (function () {
   if (window.__anyamp) return;
-  const st = { token: null, device: null, gql: null, seen: {}, hashes: null };
+  const st = { token: null, device: null, gql: null, seen: {}, hashes: null, medias: new Set() };
   const grab = (url, headers, body) => {
     try {
       url = String(url || '');
@@ -155,22 +155,67 @@ const BOOT: &str = r#"
     const m = navigator.mediaSession && navigator.mediaSession.metadata;
     return m && m.title ? m.title + '\u0001' + (m.artist || '') : null;
   };
+  // The page is the account's player, not only this one's: when another of
+  // its devices plays (Spotify Connect: a phone, a speaker), the player bar
+  // shows that device's track and its buttons are that device's. This player
+  // itself plays when one of its own media elements does (all of them, as
+  // the page plays through them; none known yet: taken as playing here).
+  // Not the page's silent looping video, which is no one's sound.
+  const local = () => {
+    let known = false;
+    for (const m of st.medias) {
+      if (m.loop) continue;
+      known = true;
+      if (!m.paused && !m.ended) return true;
+    }
+    return !known;
+  };
+  // Another device plays: the bar says something plays and nothing does
+  // here, for a while (the bar says so a little before this player's own
+  // sound starts). That device is left alone: nothing below presses its
+  // buttons.
+  const away = () => {
+    const b = btn('control-button-playpause');
+    if (!b || !isPause(label(b)) || local()) { st.awaySince = null; return false; }
+    if (!st.awaySince) st.awaySince = Date.now();
+    return Date.now() - st.awaySince > 2500;
+  };
+  // Silences this player (and gives its sound back) without a press.
+  const hush = (on) => {
+    for (const m of st.medias) {
+      if (on && !m.muted) { m.muted = true; m.__anyampHush = true; }
+      else if (!on && m.__anyampHush) { m.muted = false; m.__anyampHush = false; }
+    }
+  };
   // Spotify plays on after a track (its queue, autoplay); Anyamp's queue
-  // decides what is next. Once the asked-for track plays, any other one is
-  // paused within a moment and reported as the end.
+  // decides what is next. Once the asked-for track plays, any other one
+  // this player plays is silenced at once, paused within a moment and
+  // reported as the end. A moment, because the bar names another track too
+  // when another device takes the playback over, just before this player
+  // stops: that one is the other device's, and pausing it would pause there.
   const guard = () => {
+    away();
     if (!st.actual || st.moved) return;
+    const here = local();
+    if (st.suspect) {
+      if (!here) { st.suspect = null; hush(false); return; }
+      if (Date.now() - st.suspect < 350) return;
+      st.suspect = null;
+      st.moved = true;
+      const b = btn('control-button-playpause');
+      if (b && isPause(label(b))) b.click();
+      return;
+    }
     const current = playingNow();
     // The player bar changes first: another length, or the clock back at
     // the start right after the end (not after a seek).
     const pos = clock((btn('playback-position') || {}).textContent);
     const dur = clock((btn('playback-duration') || {}).textContent);
     const wrapped = st.lastPos != null && st.actualDur && st.lastPos >= st.actualDur - 4000 && pos != null && pos < 2500 && Date.now() - (st.seekAt || 0) > 1500;
-    st.lastPos = pos;
-    if ((current && current !== st.actual) || (dur && st.actualDur && dur !== st.actualDur) || wrapped) {
-      st.moved = true;
-      const b = btn('control-button-playpause');
-      if (b && isPause(label(b))) b.click();
+    st.lastPos = here ? pos : null;
+    if (here && ((current && current !== st.actual) || (dur && st.actualDur && dur !== st.actualDur) || wrapped)) {
+      st.suspect = Date.now();
+      hush(true);
     }
   };
   setInterval(guard, 300);
@@ -215,6 +260,7 @@ const BOOT: &str = r#"
   const mplay = HTMLMediaElement.prototype.play;
   HTMLMediaElement.prototype.play = function () {
     st.media = this;
+    st.medias.add(this);
     if (!this.__anyampEnd) {
       this.__anyampEnd = true;
       this.addEventListener('timeupdate', () => nearEnd(this));
@@ -435,6 +481,10 @@ const BOOT: &str = r#"
       st.expect = id;
       st.actual = null;
       st.moved = false;
+      st.suspect = null;
+      st.posHere = 0;
+      st.durHere = null;
+      hush(false);
       const start = playingNow();
       go('/track/' + id);
       const since = Date.now();
@@ -452,6 +502,7 @@ const BOOT: &str = r#"
         return !!now && !!p && isPause(label(p)) && (named(now) || (now !== before && now !== start));
       }, 8000);
       if (!started) return 'stale';
+      this.claim().catch(() => {});
       // What plays once it started (a relinked track has its own title):
       // the first track the page names after the press (the same one, when
       // it was already playing).
@@ -469,7 +520,28 @@ const BOOT: &str = r#"
       })();
       return Date.now() - since;
     },
-    toggle(want) { const b = btn('control-button-playpause'); if (!b) return false; if (isPause(label(b)) !== want) b.click(); return true; },
+    // The press played on the account's active device, which can be another
+    // one (the button is that device's while it is the active one): the
+    // playback is brought to this player.
+    async claim() {
+      if (await until(local, 4000)) return true;
+      const b = btn('control-button-playpause');
+      if (!b || !isPause(label(b))) return false;
+      const id = await this.device();
+      if (!id) return false;
+      await this.api('PUT', '/me/player', { device_ids: [id], play: true });
+      return !!(await until(local, 5000));
+    },
+    // Pausing presses the button only while this player is the one that
+    // plays: when another device does, the press would pause that device.
+    toggle(want) {
+      const b = btn('control-button-playpause');
+      if (!b) return false;
+      const on = isPause(label(b));
+      if (want) { hush(false); if (!on) b.click(); }
+      else if (on && !away()) b.click();
+      return true;
+    },
     // The DJ deck: the track's speed, its pitch with it; held still, it
     // pauses (the page's own button, so the player keeps up).
     rate(x) {
@@ -488,10 +560,18 @@ const BOOT: &str = r#"
     state() {
       const b = btn('control-button-playpause');
       guard();
-      const playing = !!b && isPause(label(b));
+      // What plays on another device is not this player's (`elsewhere`).
+      const elsewhere = away();
+      const playing = !!b && isPause(label(b)) && !elsewhere;
       const moved = !!st.moved;
-      if (moved && playing) b.click();
-      return { ready: !!b, playing: playing && !moved, pos: clock((btn('playback-position') || {}).textContent) || 0, dur: clock((btn('playback-duration') || {}).textContent), ended: moved };
+      if (moved && playing && local()) b.click();
+      // The bar's clock is this player's while nothing says another device
+      // plays; from then on, where this player was.
+      if (!st.awaySince) {
+        st.posHere = clock((btn('playback-position') || {}).textContent) || 0;
+        st.durHere = clock((btn('playback-duration') || {}).textContent);
+      }
+      return { ready: !!b, playing: playing && !moved, pos: st.posHere || 0, dur: st.durHere, ended: moved, elsewhere };
     },
     account() { const a = btn('user-widget-link'); return label(a) || null; },
     signedIn() { return !document.querySelector('[data-testid="login-button"]') && !!document.querySelector('[data-testid="user-widget-link"], [data-testid="user-widget-avatar"], button[data-testid="user-widget-link"]'); },
@@ -692,6 +772,7 @@ async fn web_remote(command: RemoteCommand) -> Result<Option<RemoteState>, Strin
                 position_ms: state.get("pos").and_then(Value::as_u64).unwrap_or(0),
                 duration_ms: state.get("dur").and_then(Value::as_u64),
                 ended: state.get("ended").and_then(Value::as_bool).unwrap_or(false),
+                elsewhere: state.get("elsewhere").and_then(Value::as_bool).unwrap_or(false),
             }));
         }
     };
@@ -933,6 +1014,7 @@ impl Plugin for Spotify {
                         position_ms: value.get("progress_ms").and_then(Value::as_u64).unwrap_or(0),
                         duration_ms: value.pointer("/item/duration_ms").and_then(Value::as_u64),
                         ended: false,
+                        elsewhere: false,
                     }));
                 }
             }

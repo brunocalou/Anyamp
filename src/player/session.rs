@@ -421,17 +421,37 @@ async fn remote(plugin: &'static dyn Plugin, track: Track) {
         *n
     });
     let _guard = RemoteGuard(plugin, generation);
-    if let Err(e) = plugin.remote(RemoteCommand::Play(track)).await {
+    if let Err(e) = plugin.remote(RemoteCommand::Play(track.clone())).await {
         return super::report_error(e);
     }
     super::report_status(Status::Playing);
     let _ = plugin.remote(RemoteCommand::Volume(untracked(super::volume))).await;
     let mut seen_playing = false;
+    // The account has played on another of its devices since the track
+    // started here: what the player shows and would resume is that
+    // device's.
+    let mut elsewhere = false;
     loop {
         let result = match command_or(Duration::from_millis(1500)).await {
             Some(Command::Pause) => {
                 super::report_status(Status::Paused);
                 plugin.remote(RemoteCommand::Pause).await
+            }
+            // Playing again plays the track here again, from where it was,
+            // rather than resume the other device.
+            Some(Command::Resume) if elsewhere => {
+                elsewhere = false;
+                seen_playing = false;
+                let at = super::position_untracked();
+                super::report_status(Status::Loading);
+                let played = plugin.remote(RemoteCommand::Play(track.clone())).await;
+                if played.is_ok() {
+                    super::report_status(Status::Playing);
+                    if at > 0 {
+                        let _ = plugin.remote(RemoteCommand::Seek(at)).await;
+                    }
+                }
+                played
             }
             Some(Command::Resume) => {
                 super::report_status(Status::Playing);
@@ -442,8 +462,20 @@ async fn remote(plugin: &'static dyn Plugin, track: Track) {
             None => plugin.remote(RemoteCommand::Poll).await,
         };
         match result {
+            // Another device plays (Spotify Connect), and the player shows
+            // it: that playback is not this session's. Here the track is
+            // paused where it was, the queue stays, and nothing is sent to
+            // the player, whose buttons are that device's now.
+            Ok(Some(state)) if state.elsewhere => {
+                elsewhere = true;
+                if super::status_untracked() == Status::Playing {
+                    super::report_status(Status::Paused);
+                }
+            }
             Ok(Some(state)) => {
-                super::report_position(state.position_ms, state.duration_ms);
+                if !elsewhere {
+                    super::report_position(state.position_ms, state.duration_ms);
+                }
                 if state.playing {
                     seen_playing = true;
                     super::report_status(Status::Playing);

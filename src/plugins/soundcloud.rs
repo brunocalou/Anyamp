@@ -443,6 +443,7 @@ pub(crate) async fn poll(app: &webapp::App) -> Result<Option<RemoteState>, Strin
         position_ms: state.get("pos").and_then(Value::as_u64).unwrap_or(0),
         duration_ms: state.get("dur").and_then(Value::as_u64),
         ended: state.get("ended").and_then(Value::as_bool).unwrap_or(false),
+        elsewhere: false,
     }))
 }
 

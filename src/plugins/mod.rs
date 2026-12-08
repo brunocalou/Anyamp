@@ -97,6 +97,10 @@ pub struct RemoteState {
     /// The device finished the track (it plays something else, or stopped
     /// at the end).
     pub ended: bool,
+    /// What plays is not this player's: the account plays on another of its
+    /// devices, which the player's page shows and controls as well (Spotify
+    /// Connect).
+    pub elsewhere: bool,
 }
 
 /// What the app asks of a provider's embedded player on the web, where it
