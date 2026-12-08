@@ -203,7 +203,7 @@ fn share() {
         themes::palette_of(&s.color_theme, s.custom_theme.as_ref(), &s.saved_themes).backdrop.is_some()
     });
     spawn(async move {
-        match set_clipboard(code).await {
+        match set_clipboard_text(code).await {
             ClipboardWrite::Failed => toast::error(t!("themes.copy_failed")),
             _ => toast::success(if has_image { t!("themes.copied_without_image") } else { t!("themes.copied") }),
         }
@@ -212,7 +212,7 @@ fn share() {
 
 /// Uses the theme whose text is on the clipboard.
 fn import(tab: Signal<Tab>) {
-    let text = clipboard_string();
+    let text = clipboard_text();
     spawn(async move {
         match Palette::from_code(&text.await) {
             Some(palette) => {

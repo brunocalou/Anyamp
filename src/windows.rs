@@ -82,6 +82,48 @@ pub fn show_main() {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+thread_local! {
+    /// The main window's mode before [`set_full_screen`] changed it.
+    static BEFORE_FULL: std::cell::Cell<Option<nsh_core::desktop::WindowMode>> = const { std::cell::Cell::new(None) };
+}
+
+/// Whether the main window (the page, on the web) is in full screen;
+/// `None` before the window says. Tracked on the desktops; the web has no
+/// signal of it, so what follows it there asks again.
+pub fn is_full_screen() -> Option<bool> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let state = main_ref().get()?.state()?;
+        Some(state.mode == nsh_core::desktop::WindowMode::FullScreen)
+    }
+    #[cfg(target_arch = "wasm32")]
+    Some(crate::web::is_fullscreen())
+}
+
+/// Puts the main window in full screen, or back in the mode it had (a
+/// window that already was in full screen stays there). macOS itself
+/// brings a window back from full screen as it was, zoomed or not, so
+/// there it is only asked to leave.
+pub fn set_full_screen(on: bool) {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use nsh_core::desktop::WindowMode;
+        let Some(main) = main_ref().get_untracked() else { return };
+        if on {
+            let mode = untracked(|| main.state()).map(|s| s.mode).unwrap_or_default();
+            if mode != WindowMode::FullScreen {
+                BEFORE_FULL.with(|b| b.set(Some(mode)));
+                main.set_mode(WindowMode::FullScreen);
+            }
+        } else if let Some(mode) = BEFORE_FULL.with(std::cell::Cell::take) {
+            main.set_mode(if cfg!(target_os = "macos") { WindowMode::Normal } else { mode });
+        }
+    }
+    #[cfg(target_arch = "wasm32")]
+    crate::web::fullscreen(on);
+}
+
 /// Ends the app.
 pub fn quit() {
     #[cfg(not(target_arch = "wasm32"))]

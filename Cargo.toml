@@ -1,6 +1,6 @@
 [package]
 name = "nsh-app-anyamp"
-version = "0.2.3"
+version = "0.2.4"
 edition = "2024"
 publish = false
 license = "CC-BY-NC-SA-4.0"
@@ -15,8 +15,8 @@ description = "Anyamp: a music player for local files and any provider through p
 [dependencies]
 # `updater`: checking for, downloading and installing new versions
 # (`nsh.json` "updater"), with NSH's own prompt.
-nsh-core = { git = "https://github.com/longbridge/nsh", rev = "96acc34f255b626f25f26e6e5b3b9505513eac9b", features = ["updater"] }
-nsh-base = { git = "https://github.com/longbridge/nsh", rev = "96acc34f255b626f25f26e6e5b3b9505513eac9b" }
+nsh-core = { git = "https://github.com/longbridge/nsh", rev = "c8a0a34ff6a2cc216d7a710d42d47fcb5d260c1e", features = ["updater"] }
+nsh-base = { git = "https://github.com/longbridge/nsh", rev = "c8a0a34ff6a2cc216d7a710d42d47fcb5d260c1e" }
 env_logger = "0.11"
 log = "0.4"
 serde = { version = "1", features = ["derive"] }
@@ -49,7 +49,7 @@ cpal = "0.18"
 # (Windows, Linux): `fetch` and remote images; `sound` (Linux) and `media`
 # (Windows): the radio's streams.
 [target.'cfg(target_os = "macos")'.dependencies]
-nsh-platform-macos = { git = "https://github.com/longbridge/nsh", rev = "96acc34f255b626f25f26e6e5b3b9505513eac9b", default-features = false, features = ["shader", "editor", "emoji-picker", "highlight", "math", "plot", "rich-editor", "term", "svg", "updater"] }
+nsh-platform-macos = { git = "https://github.com/longbridge/nsh", rev = "c8a0a34ff6a2cc216d7a710d42d47fcb5d260c1e", default-features = false, features = ["shader", "editor", "emoji-picker", "highlight", "math", "plot", "rich-editor", "term", "svg", "updater"] }
 keyring = { version = "3", features = ["apple-native"] }
 # Media keys and the system's Now Playing: MPRemoteCommandCenter.
 objc2 = "0.6"
@@ -65,7 +65,7 @@ objc2-core-foundation = { version = "0.3", features = ["CFString", "CFDictionary
 [target.'cfg(target_os = "linux")'.dependencies]
 # `webview`: WebKitGTK's web views (the providers' pages), which NSH leaves
 # out unless asked.
-nsh-platform-linux = { git = "https://github.com/longbridge/nsh", rev = "96acc34f255b626f25f26e6e5b3b9505513eac9b", default-features = false, features = ["shader", "editor", "emoji-picker", "highlight", "math", "plot", "rich-editor", "term", "svg", "updater", "net", "sound", "webview"] }
+nsh-platform-linux = { git = "https://github.com/longbridge/nsh", rev = "c8a0a34ff6a2cc216d7a710d42d47fcb5d260c1e", default-features = false, features = ["shader", "editor", "emoji-picker", "highlight", "math", "plot", "rich-editor", "term", "svg", "updater", "net", "sound", "webview"] }
 keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
 # Content filters (the ad and tracker blocker) on the web views.
 webkit6 = "0.6"
@@ -76,7 +76,7 @@ webkit6 = "0.6"
 # supported". `webview`: WebView2, the providers' pages. NSH's packager
 # leaves both out of the runner unless the app's crate turns them on here
 # (its runners take the features the app's crates turn on).
-nsh-platform-windows = { git = "https://github.com/longbridge/nsh", rev = "96acc34f255b626f25f26e6e5b3b9505513eac9b", default-features = false, features = ["shader", "editor", "emoji-picker", "highlight", "math", "plot", "rich-editor", "term", "svg", "updater", "net", "webview", "media"] }
+nsh-platform-windows = { git = "https://github.com/longbridge/nsh", rev = "c8a0a34ff6a2cc216d7a710d42d47fcb5d260c1e", default-features = false, features = ["shader", "editor", "emoji-picker", "highlight", "math", "plot", "rich-editor", "term", "svg", "updater", "net", "webview", "media"] }
 keyring = { version = "3", features = ["windows-native"] }
 
 # The web: WebCrypto (a non-extractable key in IndexedDB) for secrets,
@@ -88,5 +88,5 @@ js-sys = "0.3"
 web-sys = { version = "0.3", features = ["Window", "Url", "Blob", "BlobPropertyBag", "Location", "History", "Storage"] }
 
 [dev-dependencies]
-nsh-engine = { git = "https://github.com/longbridge/nsh", rev = "96acc34f255b626f25f26e6e5b3b9505513eac9b" }
-nsh-testing = { git = "https://github.com/longbridge/nsh", rev = "96acc34f255b626f25f26e6e5b3b9505513eac9b", features = ["live"] }
+nsh-engine = { git = "https://github.com/longbridge/nsh", rev = "c8a0a34ff6a2cc216d7a710d42d47fcb5d260c1e" }
+nsh-testing = { git = "https://github.com/longbridge/nsh", rev = "c8a0a34ff6a2cc216d7a710d42d47fcb5d260c1e", features = ["live"] }

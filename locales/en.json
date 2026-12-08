@@ -329,6 +329,9 @@
     "playback_note_web": "YouTube plays in its own player, shown in a small video window as YouTube requires. Searching needs a Data API key; links pasted in Search play without one."
   },
   "video": {
+    "waves": "Waves",
+    "fullscreen": "Full screen",
+    "exit_fullscreen": "Exit full screen",
     "bars": "Bars",
     "scope": "Scope",
     "radial": "Radial",
@@ -521,6 +524,7 @@
   "radio": {
     "tagline": "Live radio from around the world, from Radio Browser.",
     "playback_note": "Stations play live: there is nothing to seek, and the equalizer does not reach them.",
+    "stream_stopped": "The station stopped sending audio.",
     "subtitle": "Live stations from around the world, from Radio Browser",
     "explore": "Explore",
     "saved": "Saved",

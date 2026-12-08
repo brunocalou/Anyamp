@@ -63,6 +63,9 @@ pub struct Frame {
     pub history: VecDeque<Vec<f32>>,
     /// Seconds since the view opened.
     pub time: f32,
+    /// Moments so far: the newest row of `history` is this one's, each row
+    /// before it one earlier.
+    pub ticks: u64,
     /// Energy 0..1 of the lows, middles and highs.
     pub bass: f32,
     pub mid: f32,
@@ -169,6 +172,7 @@ impl Frame {
             trails,
             history,
             time,
+            ticks: self.ticks + 1,
             beat,
             beats,
             travel,

@@ -53,6 +53,8 @@ thread_local! {
     static HISTORY: Cell<Option<Signal<History>>> = const { Cell::new(None) };
     /// The sidebar opened wide on a narrow window (until it closes).
     static NARROW_OPEN: Cell<Option<Signal<bool>>> = const { Cell::new(None) };
+    /// The Visualizer's stage fills the window, in full screen.
+    static STAGE_FULL: Cell<Option<Signal<bool>>> = const { Cell::new(None) };
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -279,12 +281,28 @@ pub fn toggle_sidebar() {
     }
 }
 
+/// Whether the Visualizer's stage fills the window, in full screen
+/// (tracked): [`crate::pages::video::full_stage`] shows while it does.
+pub fn stage_full() -> bool {
+    STAGE_FULL.with(|f| f.get()).is_some_and(|s| s.get())
+}
+
+/// Shows the Visualizer's stage in full screen, or back in its page.
+pub fn set_stage_full(full: bool) {
+    if let Some(s) = STAGE_FULL.with(|f| f.get()) {
+        s.set(full);
+    }
+}
+
 /// How far below the top the Video view's stage starts.
 pub const STAGE_TOP: f32 = 132.0;
 
 /// The Video view's stage in the window: left, top, right and bottom
 /// insets (tracked), where the video player sits while the view is open.
 pub fn stage_frame() -> (f32, f32, f32, f32) {
+    if stage_full() {
+        return (0.0, 0.0, 0.0, 0.0);
+    }
     let g = crate::pages::gutter();
     let phone = window().width.0 < 640.0;
     // The player bar's height (shorter on phones), and the tab bar's.
@@ -307,6 +325,7 @@ pub fn init() {
     NOW_PLAYING.with(|n| n.set(Some(signal(false))));
     HISTORY.with(|h| h.set(Some(signal(History::default()))));
     NARROW_OPEN.with(|n| n.set(Some(signal(false))));
+    STAGE_FULL.with(|f| f.set(Some(signal(false))));
     crate::deck::init();
 }
 
@@ -375,6 +394,9 @@ fn shell() -> impl IntoElement {
         .child(when(move || width.get() != Width::Phone, title_controls))
         .child(when(now_playing_open, crate::pages::now_playing::now_playing))
         .child(when(move || mode.get() == PlayerMode::Winamp, crate::pages::winamp::winamp))
+        // Over everything of the shell: the Visualizer's stage in full
+        // screen, while its page is the one open.
+        .child(when(|| stage_full() && route() == Route::Video, crate::pages::video::full_stage))
 }
 
 /// The theme's glow: a wash of the gradient's first color behind the top

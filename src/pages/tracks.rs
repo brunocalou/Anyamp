@@ -169,15 +169,15 @@ impl Drag {
 
 /// A virtualized list of `tracks`.
 pub fn track_list(tracks: Memo<Vec<Track>>, context: Context, selection: Selection) -> impl IntoElement {
-    list(tracks, context, selection, computed(|| window().width.0 > 1100.0))
+    rows(tracks, context, selection, computed(|| window().width.0 > 1100.0))
 }
 
 /// The list in a narrow column (no album column).
 pub fn track_list_narrow(tracks: Memo<Vec<Track>>, context: Context, selection: Selection) -> impl IntoElement {
-    list(tracks, context, selection, computed(|| false))
+    rows(tracks, context, selection, computed(|| false))
 }
 
-fn list(tracks: Memo<Vec<Track>>, context: Context, selection: Selection, wide: Memo<bool>) -> impl IntoElement {
+fn rows(tracks: Memo<Vec<Track>>, context: Context, selection: Selection, wide: Memo<bool>) -> impl IntoElement {
     let context = Rc::new(context);
     let drag = Drag::new();
     view().flex_1().min_h(px(0.0))
@@ -186,7 +186,7 @@ fn list(tracks: Memo<Vec<Track>>, context: Context, selection: Selection, wide: 
         move || action_bar(tracks, context.clone(), selection)
     }))
     .child(
-        virtual_list(move || tracks.with(Vec::len), move |at| {
+        list(move || tracks.with(Vec::len), move |at| {
             let context = context.clone();
             row(tracks, at, context, wide, selection, drag)
         })

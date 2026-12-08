@@ -329,6 +329,9 @@
     "playback_note_web": "YouTube 在它自己的播放器中播放，并按 YouTube 的要求显示在一个小视频窗口中。搜索需要 Data API 密钥；在搜索中粘贴的链接无需密钥即可播放。"
   },
   "video": {
+    "waves": "声浪",
+    "fullscreen": "全屏",
+    "exit_fullscreen": "退出全屏",
     "bars": "柱状",
     "scope": "示波",
     "radial": "环形",
@@ -521,6 +524,7 @@
   "radio": {
     "tagline": "来自 Radio Browser 的全球直播电台。",
     "playback_note": "电台为直播：无法调整播放进度，均衡器也不会作用于电台。",
+    "stream_stopped": "电台已停止传输音频。",
     "subtitle": "来自 Radio Browser 的全球直播电台",
     "explore": "探索",
     "saved": "已保存",

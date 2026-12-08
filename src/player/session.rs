@@ -105,17 +105,76 @@ async fn audio(plugin: &'static dyn Plugin, track: Track) {
     // A live stream plays in the platform's player: Anyamp's engine reads
     // files (and, on the web, would hear silence from another site's
     // stream through Web Audio).
-    if crate::audio::plays(&src) && !super::is_live_track(&track) {
+    let live = super::is_live_track(&track);
+    if crate::audio::plays(&src) && !live {
         return engine(&src).await;
     }
+    // A station has no end. Its stream does stop, though: stations that
+    // close the connection between programmes or serve one song at a time,
+    // and a network that drops. The session then connects again, to the
+    // same station, rather than report an end (which moves the queue on,
+    // and the queue of a station is the other stations of its list).
+    let mut drops = 0_u32;
+    // The station has played: a failure from here on is a lost connection.
+    let mut heard = false;
+    loop {
+        let Played::Dropped { played, settled } = platform_player(&src, live, heard).await else { return };
+        heard |= played;
+        drops = if settled { 1 } else { drops + 1 };
+        if drops > RECONNECTS {
+            return super::report_error(t!("radio.stream_stopped"));
+        }
+        super::report_status(Status::Loading);
+        // A little longer each time it drops again at once.
+        let until = now_ms() + (500_u64 << (drops - 1).min(4));
+        loop {
+            let left = until.saturating_sub(now_ms());
+            if left == 0 {
+                break;
+            }
+            // Paused while it waits: nothing to pause, and playing again
+            // starts a session of its own ([`super::resume`]).
+            if let Some(Command::Pause) = command_or(Duration::from_millis(left)).await {
+                return super::report_status(Status::Paused);
+            }
+        }
+    }
+}
+
+/// How many times in a row a station's stream is connected again after it
+/// stopped before it had played for [`SETTLED_MS`].
+const RECONNECTS: u32 = 6;
+/// How long a stream plays before a stop counts as a new one, not as one
+/// more failure to connect.
+const SETTLED_MS: u64 = 10_000;
+
+/// How the platform's player left what it played.
+enum Played {
+    /// It ended or failed, and the player was told; or the session goes.
+    Over,
+    /// A live stream stopped: whether it `played` at all, and for long
+    /// enough to have `settled`.
+    Dropped { played: bool, settled: bool },
+}
+
+/// Plays `src` in the platform's player until it ends, fails or, `live`,
+/// its stream stops. `heard`: it played before (in an earlier connection
+/// of this session), so a failure to connect is the same loss going on.
+async fn platform_player(src: &str, live: bool, heard: bool) -> Played {
     let mut settings = nsh_core::audio::PlayerSettings::default();
     settings.volume = untracked(super::volume);
-    let mut player = audio_player(&src, settings);
+    let mut player = audio_player(src, settings);
     player.play();
     enum Next {
         Command(Command),
         Event(Option<nsh_core::audio::AudioEvent>),
     }
+    // When its sound started (a player says it plays before it has any).
+    let mut since: Option<u64> = None;
+    let dropped = |since: Option<u64>| Played::Dropped {
+        played: since.is_some(),
+        settled: since.is_some_and(|at| now_ms().saturating_sub(at) >= SETTLED_MS),
+    };
     loop {
         let next = poll_fn(|cx| {
             if let Poll::Ready(command) = poll_command(cx) {
@@ -134,27 +193,33 @@ async fn audio(plugin: &'static dyn Plugin, track: Track) {
                 s.volume = v;
                 player.set_settings(s);
             }
-            Next::Event(None) => break,
+            Next::Event(None) => return Played::Over,
             Next::Event(Some(event)) => match event {
                 E::Load { duration } => {
                     super::report_position(super::position_untracked(), duration.map(|d| d.as_millis() as u64))
                 }
                 E::Playing => super::report_status(Status::Playing),
                 E::Paused => super::report_status(Status::Paused),
-                E::Progress { position, duration } => super::report_position(
-                    position.as_millis() as u64,
-                    duration.map(|d| d.as_millis() as u64),
-                ),
+                E::Progress { position, duration } => {
+                    if !position.is_zero() {
+                        since.get_or_insert_with(now_ms);
+                    }
+                    super::report_position(position.as_millis() as u64, duration.map(|d| d.as_millis() as u64))
+                }
                 E::Buffer { buffering } => {
                     super::report_status(if buffering { Status::Loading } else { Status::Playing })
                 }
+                E::Ended if live => return dropped(since),
+                // A stream that fails once it has played lost its connection;
+                // one that never played cannot be reached, and says so.
+                E::Failed { .. } if live && (heard || since.is_some()) => return dropped(since),
                 E::Ended => {
                     super::report_ended();
-                    break;
+                    return Played::Over;
                 }
                 E::Failed { message, .. } => {
                     super::report_error(t!("player.failed", reason = message));
-                    break;
+                    return Played::Over;
                 }
                 _ => {}
             },

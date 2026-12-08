@@ -2,16 +2,18 @@
 //! plays the track's video (a video file, YouTube's player) large, and
 //! otherwise shows effects drawn from the sound playing now
 //! ([`super::visuals`]): a spectrum, a scope, a halo around the cover, a
-//! nebula and a waterfall of the spectrum over time, drawn on a canvas; and
+//! nebula, a waterfall of the spectrum over time and waves of it receding
+//! into the distance, drawn on a canvas; and
 //! GPU effects drawn by shaders ([`super::shaders`]): an aurora, a warp
 //! tunnel, neon ribbons of the waveform and a neon horizon, all in one
 //! select. A label on the stage says whether it hears
-//! the sound or stands in for it.
+//! the sound or stands in for it. The stage also fills the screen
+//! ([`full_stage`]).
 
 use std::f32::consts::TAU;
 
 use nsh_core::{
-    canvas::{CanvasGradient, Composite, LineCap},
+    canvas::{CanvasGradient, Composite, LineCap, LineJoin},
     prelude::*,
     shader::Shader,
 };
@@ -24,8 +26,9 @@ use super::{
 use crate::{
     player::{self, Status},
     settings,
-    shell::STAGE_TOP,
+    shell::{self, STAGE_TOP},
     ui::{
+        button::{Size as ButtonSize, Variant, icon_button},
         controls::dropdown,
         icons::{Icon, icon},
         motion, tokens,
@@ -45,6 +48,9 @@ pub enum Effect {
     Nebula,
     /// The spectrum over time.
     Waterfall,
+    /// The spectrum over time as lines, the newest in front, fanning out
+    /// into the distance.
+    Waves,
     // Drawn by shaders. (`orb` and `prism`, since removed, read as the
     // aurora.)
     #[serde(alias = "orb", alias = "prism")]
@@ -55,7 +61,7 @@ pub enum Effect {
 }
 
 /// The canvas's effects, then the shaders'.
-const CLASSIC: [Effect; 5] = [Effect::Bars, Effect::Scope, Effect::Radial, Effect::Nebula, Effect::Waterfall];
+const CLASSIC: [Effect; 6] = [Effect::Bars, Effect::Scope, Effect::Radial, Effect::Nebula, Effect::Waterfall, Effect::Waves];
 const GPU: [Effect; 4] = [Effect::Aurora, Effect::Warp, Effect::Ribbons, Effect::Horizon];
 
 impl Effect {
@@ -71,6 +77,7 @@ impl Effect {
             Effect::Radial => t!("video.radial"),
             Effect::Nebula => t!("video.nebula"),
             Effect::Waterfall => t!("video.waterfall"),
+            Effect::Waves => t!("video.waves"),
             Effect::Aurora => t!("video.aurora"),
             Effect::Warp => t!("video.warp"),
             Effect::Ribbons => t!("video.ribbons"),
@@ -86,6 +93,7 @@ impl Effect {
             Effect::Radial => "radial",
             Effect::Nebula => "nebula",
             Effect::Waterfall => "waterfall",
+            Effect::Waves => "waves",
             Effect::Aurora => "aurora",
             Effect::Warp => "warp",
             Effect::Ribbons => "ribbons",
@@ -110,11 +118,14 @@ fn draw(effect: Effect, f: &Frame, w: f32, h: f32, cover: Option<&str>) -> Paint
         return p;
     }
     let short = w.min(h);
-    // A glow that swells on the beat, under every effect.
-    let glow = CanvasGradient::radial(pt(w / 2.0, h * 0.6), px(0.0), pt(w / 2.0, h * 0.6), px(w.max(h) * 0.7))
-        .add_color_stop(Percentage(0.0), visuals::tint(f.time * 0.02, 0.9, 0.45, 0.10 + f.beat * 0.22 + f.bass * 0.1))
-        .add_color_stop(Percentage(1.0), visuals::tint(f.time * 0.02, 0.9, 0.3, 0.0));
-    p = p.fill_style(glow).fill_rect(0.0, 0.0, w, h);
+    // A glow that swells on the beat, under every effect but the waves
+    // (thin lines on black).
+    if effect != Effect::Waves {
+        let glow = CanvasGradient::radial(pt(w / 2.0, h * 0.6), px(0.0), pt(w / 2.0, h * 0.6), px(w.max(h) * 0.7))
+            .add_color_stop(Percentage(0.0), visuals::tint(f.time * 0.02, 0.9, 0.45, 0.10 + f.beat * 0.22 + f.bass * 0.1))
+            .add_color_stop(Percentage(1.0), visuals::tint(f.time * 0.02, 0.9, 0.3, 0.0));
+        p = p.fill_style(glow).fill_rect(0.0, 0.0, w, h);
+    }
     match effect {
         Effect::Bars => {
             let n = BANDS as f32;
@@ -264,17 +275,106 @@ fn draw(effect: Effect, f: &Frame, w: f32, h: f32, cover: Option<&str>) -> Paint
                 }
             }
         }
+        Effect::Waves => p = waves(p, f, w, h),
     }
     p
 }
 
+/// How many moments apart the waves' lines are, and how many lines there
+/// are behind the newest.
+const WAVE_STEP: u64 = 2;
+const WAVE_LINES: usize = 26;
+/// How far along a line the lows start: before it, the line is flat.
+const WAVE_LEAD: f32 = 0.18;
+
+/// The row's level at `x` bands, smoothly between them (Catmull-Rom).
+fn wave_level(row: &[f32], x: f32) -> f32 {
+    let last = row.len() as isize - 1;
+    if last < 0 {
+        return 0.0;
+    }
+    let at = |i: isize| row[i.clamp(0, last) as usize];
+    let i = x.floor() as isize;
+    let u = x - i as f32;
+    let (a, b, c, d) = (at(i - 1), at(i), at(i + 1), at(i + 2));
+    0.5 * (2.0 * b + (c - a) * u + (2.0 * a - 5.0 * b + 4.0 * c - d) * u * u + (3.0 * b - a - 3.0 * c + d) * u * u * u)
+}
+
+/// The waves: each line a moment's spectrum, lows to highs, the newest in
+/// front (bold) and the ones before it behind, further and fainter. The
+/// lines fan out from the left, where the lows start, as a plane seen from
+/// its corner: the highs come toward the viewer, time recedes up and to the
+/// right. Thin lines in the brand's colors, lows to highs, and nothing else.
+fn waves(mut p: Painter, f: &Frame, w: f32, h: f32) -> Painter {
+    // Where the fan starts, how the newest line runs from there, and how
+    // far its end moves for the oldest.
+    let origin = (-0.03 * w, 0.47 * h);
+    let along = (0.75 * w, 0.5 * h);
+    let back = (0.46 * w, -1.02 * h);
+    let lift = 0.3 * h * (1.0 + f.bass * 0.12);
+    let thin = (w.min(h) / 480.0).clamp(1.1, 1.8);
+    let drift = f.time * 0.015;
+    p = p.save().line_cap(LineCap::Round).line_join(LineJoin::Round);
+    let line = |mut p: Painter, row: &[f32], depth: f32, bold: bool| -> Painter {
+        let t = (depth / WAVE_LINES as f32).clamp(0.0, 1.0);
+        let start = (origin.0, origin.1 - t * 0.03 * h);
+        let end = (origin.0 + along.0 + back.0 * t, origin.1 + along.1 + back.1 * t);
+        // Fainter with the distance; the newest one a little bolder on the beat.
+        let alpha = if bold { 1.0 } else { 0.1 + 0.75 * (1.0 - t).powf(1.3) };
+        let light = if bold { 0.76 + f.beat * 0.08 } else { 0.64 };
+        // The brand's gradient along the line, fading in from the fan's
+        // corner and out at its end.
+        let color = |u: f32, a: f32| visuals::tint(drift + u * 0.9 + t * 0.25, 0.95, light, alpha * a);
+        let paint = CanvasGradient::linear(pt(start.0, start.1), pt(end.0, end.1))
+            .add_color_stop(Percentage(0.0), color(0.0, 0.25))
+            .add_color_stop(Percentage(0.14), color(0.14, 1.0))
+            .add_color_stop(Percentage(0.55), color(0.55, 1.0))
+            .add_color_stop(Percentage(0.86), color(0.86, 0.8))
+            .add_color_stop(Percentage(1.0), color(1.0, 0.0));
+        p = p.stroke_style(paint).line_width(if bold { thin * (1.9 + f.beat * 0.5) } else { thin }).begin_path();
+        let bands = row.len().max(2);
+        let steps = bands * 3;
+        // The far lines rise a little less.
+        let rise = lift * (1.0 - t * 0.3);
+        for i in 0..=steps {
+            let u = i as f32 / steps as f32;
+            let level = if u <= WAVE_LEAD { 0.0 } else { wave_level(row, (u - WAVE_LEAD) / (1.0 - WAVE_LEAD) * (bands - 1) as f32) };
+            // Loud bands stand out; the lows come in over the lead.
+            let level = level.max(0.0).powf(1.5) * ((u - WAVE_LEAD) / 0.05).clamp(0.0, 1.0);
+            let x = start.0 + (end.0 - start.0) * u;
+            let y = start.1 + (end.1 - start.1) * u - level * rise;
+            p = if i == 0 { p.move_to(x, y) } else { p.line_to(x, y) };
+        }
+        p.stroke()
+    };
+    // Oldest first, so the nearer lines are drawn over the further. A row
+    // is a line while its moment is one of every `WAVE_STEP`, and moves back
+    // as it ages: the lines flow away evenly, none jumps.
+    let rows = f.history.len();
+    for (k, row) in f.history.iter().enumerate() {
+        let age = (rows - 1 - k) as u64;
+        if age == 0 || age > f.ticks || (f.ticks - age) % WAVE_STEP != 0 {
+            continue;
+        }
+        let depth = age as f32 / WAVE_STEP as f32;
+        if depth <= WAVE_LINES as f32 {
+            p = line(p, row, depth, false);
+        }
+    }
+    p = line(p, &f.levels, 0.0, true).restore();
+    // The lines leave softly into the dark at the right and the top.
+    let right = CanvasGradient::linear(pt(w * 0.88, 0.0), pt(w, 0.0))
+        .add_color_stop(Percentage(0.0), hsla(0.0, 0.0, 0.0, 0.0))
+        .add_color_stop(Percentage(1.0), hsla(0.0, 0.0, 0.0, 0.92));
+    let top = CanvasGradient::linear(pt(0.0, h * 0.14), pt(0.0, 0.0))
+        .add_color_stop(Percentage(0.0), hsla(0.0, 0.0, 0.0, 0.0))
+        .add_color_stop(Percentage(1.0), hsla(0.0, 0.0, 0.0, 0.92));
+    p.fill_style(right).fill_rect(w * 0.88, 0.0, w * 0.12, h).fill_style(top).fill_rect(0.0, 0.0, w, h * 0.14)
+}
+
 pub fn page() -> impl IntoElement {
     let effect = computed(|| settings::get(|s| s.video_effect));
-    let frame = visuals::frames();
-    let stage_size = signal((0.0_f32, 0.0_f32));
     let showing_video = move || player::video().is_some() || player::embed().is_some();
-    let idle = move || player::current().is_none() || player::status() == Status::Idle;
-    let energies = Energies::follow(frame);
     view()
         .flex_1()
         .child(
@@ -299,7 +399,17 @@ pub fn page() -> impl IntoElement {
                                 .text_color(move || tokens::muted_foreground()),
                         ),
                 )
-                .child(when(move || !showing_video(), move || effect_select(move || effect.get()))),
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .flex_shrink(0.0)
+                        .child(when(move || !showing_video(), move || effect_select(move || effect.get())))
+                        .child(icon_button(Icon::Fullscreen, t!("video.fullscreen"), Variant::Secondary, ButtonSize::Md, || {
+                            shell::set_stage_full(true)
+                        })),
+                ),
         )
         .child(
             view()
@@ -311,39 +421,121 @@ pub fn page() -> impl IntoElement {
                 .rounded(move || tokens::radius_xl())
                 .overflow_hidden()
                 .bg(black())
-                .on_layout(move |b: &Bounds<Points>| stage_size.set((b.size.width.0, b.size.height.0)))
-                .child(visuals::cover_probe())
                 .bind_motion(&motion::entering(motion::grow(0.97, motion::SLOWER, 0.0)))
-                .child(when(move || !showing_video(), move || {
-                    dynamic(move || {
-                        let chosen = effect.get();
-                        match shaders_available().then(|| shaders::program(chosen)).flatten() {
-                            Some(program) => untracked(move || gpu_stage(program, shaders::render_scale(chosen), frame, energies)),
-                            None => untracked(move || {
-                                canvas(move || {
-                                    let (w, h) = stage_size.get();
-                                    let cover = visuals::cover_uri();
-                                    frame.with(|f| draw(effect.get(), f, w, h, cover.as_deref()))
-                                })
-                                .absolute()
-                                .inset_0()
-                                .into_element()
-                            }),
-                        }
-                    })
-                }))
-                .child(when(move || !showing_video() && !idle(), move || source_label(frame)))
-                .child(when(move || idle() && !showing_video(), || {
-                    view()
+                // In full screen the stage is drawn there, not twice.
+                .child(when(|| !shell::stage_full(), || stage(false))),
+        )
+}
+
+/// The stage, filling its parent: the effect drawn from the sound (the
+/// video's player sits over it while a video plays, [`player::host`]), and
+/// what it says: where the sound comes from (not in full screen, where
+/// nothing is written over the picture), or that nothing plays.
+fn stage(full: bool) -> impl IntoElement {
+    let effect = computed(|| settings::get(|s| s.video_effect));
+    let frame = visuals::frames();
+    let stage_size = signal((0.0_f32, 0.0_f32));
+    let showing_video = move || player::video().is_some() || player::embed().is_some();
+    let idle = move || player::current().is_none() || player::status() == Status::Idle;
+    let energies = Energies::follow(frame);
+    view()
+        .absolute()
+        .inset_0()
+        .on_layout(move |b: &Bounds<Points>| stage_size.set((b.size.width.0, b.size.height.0)))
+        .child(visuals::cover_probe())
+        .child(when(move || !showing_video(), move || {
+            dynamic(move || {
+                let chosen = effect.get();
+                match shaders_available().then(|| shaders::program(chosen)).flatten() {
+                    Some(program) => untracked(move || gpu_stage(program, shaders::render_scale(chosen), frame, energies)),
+                    None => untracked(move || {
+                        canvas(move || {
+                            let (w, h) = stage_size.get();
+                            let cover = visuals::cover_uri();
+                            frame.with(|f| draw(effect.get(), f, w, h, cover.as_deref()))
+                        })
                         .absolute()
                         .inset_0()
-                        .items_center()
-                        .justify_center()
-                        .gap_3()
-                        .bind_motion(&motion::entering(motion::rise(10.0, motion::SLOW, 0.0)))
-                        .child(icon(Icon::Film, 36.0).text_color(white().opacity(0.6)))
-                        .child(text(t!("video.idle")).text_size(px(15.0)).text_color(white().opacity(0.75)))
-                })),
+                        .into_element()
+                    }),
+                }
+            })
+        }))
+        .child(when(move || !full && !showing_video() && !idle(), move || source_label(frame)))
+        .child(when(move || idle() && !showing_video(), || {
+            view()
+                .absolute()
+                .inset_0()
+                .items_center()
+                .justify_center()
+                .gap_3()
+                .bind_motion(&motion::entering(motion::rise(10.0, motion::SLOW, 0.0)))
+                .child(icon(Icon::Film, 36.0).text_color(white().opacity(0.6)))
+                .child(text(t!("video.idle")).text_size(px(15.0)).text_color(white().opacity(0.75)))
+        }))
+}
+
+/// How long the pointer rests before the full screen's way out hides.
+const CONTROLS_REST_MS: f64 = 2500.0;
+
+/// The stage over the whole window, the window in full screen: what
+/// [`shell::set_stage_full`] shows over the shell while the Visualizer is
+/// open. Escape, its button (shown while the pointer moves) or leaving the
+/// window's full screen by the system's own ways brings the page back, and
+/// the window to the mode it had.
+pub fn full_stage() -> impl IntoElement {
+    crate::windows::set_full_screen(true);
+    cleanup(|| {
+        crate::windows::set_full_screen(false);
+        shell::set_stage_full(false);
+    });
+    on_key("escape", |_| shell::set_stage_full(false));
+    // Once the window is in full screen, its leaving it closes this too.
+    let entered = stored(false);
+    let follow = move || match crate::windows::is_full_screen() {
+        Some(true) => {
+            entered.replace(true);
+        }
+        Some(false) if entered.get() => shell::set_stage_full(false),
+        _ => {}
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    effect(follow);
+    #[cfg(target_arch = "wasm32")]
+    set_interval(std::time::Duration::from_millis(400), follow);
+    let shown = signal(true);
+    let moved = stored(nsh_core::time::unix_ms());
+    set_interval(std::time::Duration::from_millis(500), move || {
+        if nsh_core::time::unix_ms() - moved.get() > CONTROLS_REST_MS {
+            shown.set(false);
+        }
+    });
+    view()
+        .absolute()
+        .inset_0()
+        .bg(black())
+        .on_mouse_move(move |_: &MouseEvent| {
+            moved.replace(nsh_core::time::unix_ms());
+            shown.set(true);
+        })
+        .bind_motion(&motion::entering(motion::rise(0.0, motion::BASE, 0.0)))
+        .child(stage(true))
+        .child(
+            view()
+                .absolute()
+                .top(px(14.0))
+                .right(px(14.0))
+                .rounded_full()
+                .bg(black().opacity(0.45))
+                .opacity(move || if shown.get() { 1.0_f32 } else { 0.0 })
+                .transition_opacity()
+                .duration(motion::BASE)
+                .child(
+                    icon_button(Icon::FullscreenExit, t!("video.exit_fullscreen"), Variant::Ghost, ButtonSize::Md, || {
+                        shell::set_stage_full(false)
+                    })
+                    .text_color(white()),
+                ),
         )
 }
 

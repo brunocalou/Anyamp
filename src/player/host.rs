@@ -74,6 +74,8 @@ fn video_player(video: super::VideoSession) -> AnyElement {
 /// Where the video shows: in the corner, or on the Video view's stage.
 fn frame(content: AnyElement) -> View {
     let theater = computed(|| crate::shell::route() == crate::shell::Route::Video);
+    // The Visualizer in full screen: the video fills the window, square.
+    let full = computed(crate::shell::stage_full);
     view()
         .absolute()
         .style_with(move |s| {
@@ -90,10 +92,10 @@ fn frame(content: AnyElement) -> View {
         .transition_all()
         .duration(motion::SLOW)
         .ease_bezier(0.22, 1.0, 0.36, 1.0)
-        .rounded(move || tokens::radius_lg())
+        .rounded(move || if full.get() { px(0.0) } else { tokens::radius_lg() })
         .overflow_hidden()
         .bg(black())
-        .border_1()
+        .border(move || px(if full.get() { 0.0 } else { 1.0 }))
         .border_color(move || tokens::border())
         .shadow_xl()
         .pointer_events(PointerEvents::Auto)
@@ -115,6 +117,23 @@ fn frame(content: AnyElement) -> View {
                     view().rounded_full().bg(move || tokens::scrim()).child(
                         icon_button(Icon::Expand, t!("video.open"), Variant::Ghost, Size::Sm, || {
                             crate::shell::go(crate::shell::Route::Video)
+                        })
+                        .text_color(move || tokens::brand_foreground()),
+                    )
+                }))
+                // On the Visualizer's stage: into full screen, and back.
+                .child(when(move || theater.get() && !full.get(), || {
+                    view().rounded_full().bg(move || tokens::scrim()).child(
+                        icon_button(Icon::Fullscreen, t!("video.fullscreen"), Variant::Ghost, Size::Sm, || {
+                            crate::shell::set_stage_full(true)
+                        })
+                        .text_color(move || tokens::brand_foreground()),
+                    )
+                }))
+                .child(when(move || full.get(), || {
+                    view().rounded_full().bg(move || tokens::scrim()).child(
+                        icon_button(Icon::FullscreenExit, t!("video.exit_fullscreen"), Variant::Ghost, Size::Sm, || {
+                            crate::shell::set_stage_full(false)
                         })
                         .text_color(move || tokens::brand_foreground()),
                     )

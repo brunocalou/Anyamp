@@ -431,7 +431,7 @@ fn list_body(st: State, listed: Listing, stations: Memo<Vec<Station>>) -> AnyEle
 /// A virtualized list of stations: a row pressed plays it, with the list as
 /// the queue.
 fn station_list(stations: Memo<Vec<Station>>) -> impl IntoElement {
-    virtual_list(move || stations.with(Vec::len), move |at| station_row(stations, at))
+    list(move || stations.with(Vec::len), move |at| station_row(stations, at))
         .keys(move || stations.with(|l| l.iter().map(|s| s.uuid.clone()).collect::<Vec<_>>()))
         .estimated_item_size(px(ROW))
         .content_padding(px(6.0))

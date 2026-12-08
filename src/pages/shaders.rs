@@ -357,45 +357,44 @@ const FOCAL: f32 = 1.6;
 // The grid's cell, in the land's units.
 const CELL: f32 = 1.5;
 
-// A mountain vertex's height: none on the road, rising beside it into
-// jagged peaks the spectrum lifts (the lows close to the road).
-fn peak(c: vec2f) -> f32 {
-    let side = abs(c.x) - ROAD;
-    if (side <= 0.0) {
-        return 0.0;
-    }
-    let ramp = smoothstep(0.0, 2.0, side);
+// How high the land can stand `side` cells from the road's edge: nothing on
+// the road, rising beside it, the spectrum lifting it (the lows close to
+// the road).
+fn lift(side: f32) -> f32 {
+    let e = spectrum(clamp(side / 13.0, 0.0, 1.0));
+    return smoothstep(0.0, 2.0, side) * (1.4 + side * 0.9) * (0.7 + e * 1.0 + uniforms.bass * 0.25);
+}
+
+// How jagged a vertex is, 0 to `CREST`: ridges, and a little grit.
+const CREST: f32 = 1.06;
+fn crag(c: vec2f) -> f32 {
     let q = c * vec2f(0.18, 0.12);
     let ridge = 1.0 - abs(noise2(q) * 2.0 - 1.0);
-    let n = ridge * ridge * 0.7 + noise2(q * 2.3 + 5.3) * 0.3 + hash12(c) * 0.06;
-    let e = spectrum(clamp(side / 13.0, 0.0, 1.0));
-    return ramp * n * (1.4 + side * 0.9) * (0.7 + e * 1.0 + uniforms.bass * 0.25);
+    return ridge * ridge * 0.7 + noise2(q * 2.3 + 5.3) * 0.3 + hash12(c) * 0.06;
 }
 
-// The land: triangles between the vertices of a unit grid, so the
-// mountains are faceted and the grid's lines are their edges. Its height
-// and its slope along x and z (each triangle is flat, so the slope is
-// exact and the shading needs no more samples).
-fn land(x: f32, z: f32) -> vec3f {
+// The `lift` of the two columns of vertices the cell `cx` lies between.
+fn lifts(cx: f32) -> vec2f {
+    return vec2f(lift(abs(cx) - ROAD), lift(abs(cx + 1.0) - ROAD));
+}
+
+// The land: triangles between the vertices of a unit grid (a vertex stands
+// its `crag` times its `lift` high), so the mountains are faceted and the
+// grid's lines are their edges. Its height at `f` in the cell `c`, whose
+// columns have the lifts `l`, and its slope along x and z (each triangle
+// is flat, so the slope is exact and the shading needs no more samples).
+fn land(c: vec2f, f: vec2f, l: vec2f) -> vec3f {
     // Every vertex of the road's cells is flat: nothing to sample there.
-    if (abs(x) < ROAD * CELL) {
+    if (l.x + l.y <= 0.0) {
         return vec3f(0.0);
     }
-    let g = vec2f(x, z) / CELL;
-    let c = floor(g);
-    let f = g - c;
-    let h00 = peak(c);
-    let h11 = peak(c + vec2f(1.0, 1.0));
-    if (f.x > f.y) {
-        let h10 = peak(c + vec2f(1.0, 0.0));
-        return vec3f(h00 + (h10 - h00) * f.x + (h11 - h10) * f.y, (h10 - h00) / CELL, (h11 - h10) / CELL);
-    }
-    let h01 = peak(c + vec2f(0.0, 1.0));
-    return vec3f(h00 + (h11 - h01) * f.x + (h01 - h00) * f.y, (h11 - h01) / CELL, (h01 - h00) / CELL);
-}
-
-fn terrain(x: f32, z: f32) -> f32 {
-    return land(x, z).x;
+    let h00 = crag(c) * l.x;
+    let h11 = crag(c + vec2f(1.0, 1.0)) * l.y;
+    // The triangle's third corner: the one toward x, or the one toward z.
+    let right = f.x > f.y;
+    let third = crag(c + select(vec2f(0.0, 1.0), vec2f(1.0, 0.0), right)) * select(l.x, l.y, right);
+    let along = select(vec2f(h11 - third, third - h00), vec2f(third - h00, h11 - third), right);
+    return vec3f(h00 + along.x * f.x + along.y * f.y, along / CELL);
 }
 
 // How much of a pixel `fp` wide a line `d` away, `w` pixels thick, covers.
@@ -415,55 +414,74 @@ fn shade(uv: vec2f) -> vec4f {
     let ro = vec3f(0.0, 0.85 + uniforms.bass * 0.05, uniforms.travel * 4.0);
     let rd = normalize(vec3f(p.x, p.y - horizon, FOCAL));
 
-    // The sky: night above, the brand's dusk low, a haze of clouds.
     let above = p.y - horizon;
     let dusk = brand(0.5) * 0.32;
-    var col = mix(dusk, vec3f(0.006, 0.002, 0.02), smoothstep(0.0, 0.45, above));
-    col += brand(0.0) * 0.05 * smoothstep(0.6, 0.1, above);
-    // (The haze and the stars only where they show.)
-    if (above > 0.0 && above < 0.5) {
-        let cq = vec2f(p.x * 1.6 + t * 0.01, above * 5.0);
-        let cloud = smoothstep(0.45, 0.85, fbm2(cq * vec2f(1.5, 2.5), 5)) * smoothstep(0.0, 0.08, above) * smoothstep(0.5, 0.15, above);
-        col += neon(0.5) * cloud * 0.35;
-    }
-    let sp = p * 90.0;
-    let cell = floor(sp);
-    if (above > 0.05 && hash12(cell) > 0.965) {
-        let twinkle = 0.4 + 0.6 * sin(t * (1.0 + hash12(cell + 7.0) * 3.0) + hash12(cell + 3.0) * TAU);
-        col += vec3f(0.9, 0.85, 1.0) * smoothstep(0.12, 0.0, length(fract(sp) - 0.5)) * (0.2 + uniforms.high * 0.8) * twinkle * smoothstep(0.05, 0.3, above);
-    }
-    // The sun on the horizon: gold to the brand's pink, cut into stripes
-    // that thicken toward its foot.
-    let radius = 0.24 + uniforms.bass * 0.012 + uniforms.beat * 0.006;
-    let sun = vec2f(p.x, above - radius * 0.55);
-    let sd = length(sun);
-    let up = clamp((sun.y + radius) / (2.0 * radius), 0.0, 1.0);
-    let stripes = fract(up * 9.0 + t * 0.25);
-    let gap = smoothstep(0.7, 0.05, up) * 0.75;
-    let cut = smoothstep(gap - px * 40.0, gap, stripes);
-    let disc = clamp((radius - sd) / px, 0.0, 1.0) * select(1.0, cut, up < 0.7);
-    let gold = vec3f(1.0, 0.5, 0.03);
-    col = mix(col, mix(neon(0.5) * 0.75, gold * 0.85, smoothstep(0.2, 0.95, up)), disc);
-    col += neon(0.5) * exp(-max(sd - radius, 0.0) * 7.0) * (0.14 + uniforms.bass * 0.3);
-
-    // The land, marched as a height field all the way to the horizon.
-    // Over the road (flat, the mountains beyond its edge) no land is
-    // nearer than the point's height or the road's edge, so the march
-    // strides that far there at once.
+    // The land, a height field all the way to the horizon. The camera
+    // rides the middle of the road, which is flat: a ray that meets the
+    // ground before the road's edge has its hit at once, and the others are
+    // marched from that edge on, or from where they come under the highest
+    // the mountains could stand (`lift` with the spectrum full: it grows
+    // with the distance from the road), if that is later. A ray that never
+    // does shows the sky.
     var dist = 0.1;
     var hit = false;
     if (rd.y < 0.45) {
-        for (var i = 0; i < 120; i++) {
-            let pos = ro + rd * dist;
-            let d = pos.y - terrain(pos.x, pos.z);
-            if (d < 0.0015 * dist) {
-                hit = true;
-                break;
-            }
-            let clear = min(pos.y, ROAD * CELL - abs(pos.x));
-            dist += max(max(d * 0.5, clear), 0.004 * dist + 0.01);
-            if (dist > 420.0 || (rd.y > 0.0 && pos.y > 40.0)) {
-                break;
+        let run = max(abs(rd.x), 0.00001);
+        let edge = ROAD * CELL / run;
+        let ground = select(1e9, -ro.y / min(rd.y, -0.000001), rd.y < 0.0);
+        let top = CREST * (1.7 + uniforms.bass * 0.25);
+        let under = top * 0.9 / CELL * run - rd.y;
+        if (ground <= edge) {
+            dist = ground;
+            hit = true;
+        } else if (under > 0.00001) {
+            dist = max(edge, (ro.y + top * (0.9 * ROAD - 1.4)) / under);
+            // Two things spare the march most of its samples of the land
+            // (three vertices each, the costly part). Above the highest
+            // its column of cells can stand now, a ray reads the spectrum
+            // alone and strides to the column's end, or to where it comes
+            // under that height. And each triangle is flat, so where the
+            // ray meets its plane is exact: a hit if that is inside the
+            // triangle, and no land before the ray leaves it if not. So a
+            // step is never shorter than the way out of the triangle, and
+            // a ray grazing a slope lands on it in one.
+            let q = rd.xz / CELL;
+            for (var i = 0; i < 120 && dist < 420.0; i++) {
+                let pos = ro + rd * dist;
+                let g = pos.xz / CELL;
+                let c = floor(g);
+                let f = g - c;
+                let side = select(f.x, 1.0 - f.x, q.x > 0.0) / max(abs(q.x), 0.000001);
+                let columns = lifts(c.x);
+                let roof = CREST * max(columns.x, columns.y);
+                if (pos.y > roof) {
+                    if (rd.y > 0.0 && pos.y > 40.0) {
+                        break;
+                    }
+                    let free = select(side, min(side, (pos.y - roof) / max(-rd.y, 0.000001)), rd.y < 0.0);
+                    dist += free + 0.001 + 0.0001 * dist;
+                    continue;
+                }
+                let l = land(c, f, columns);
+                let d = pos.y - l.x;
+                if (d < 0.0015 * dist) {
+                    hit = true;
+                    break;
+                }
+                let ahead = (1.0 - f.y) / max(q.y, 0.000001);
+                let turn = q.x - q.y;
+                let diagonal = select(1e9, (f.y - f.x) / turn, (f.y - f.x) * turn > 0.0);
+                let leave = min(min(side, ahead), diagonal);
+                let closing = l.y * rd.x + l.z * rd.z - rd.y;
+                if (closing > 0.000001 && d <= closing * leave) {
+                    dist += d / closing;
+                    hit = true;
+                    break;
+                }
+                dist += max(max(d * 0.5, leave), 0.004 * dist + 0.01);
+                if (rd.y > 0.0 && pos.y > 40.0) {
+                    break;
+                }
             }
         }
         // Grazing rays the march gives up on meet the plain, which goes
@@ -473,9 +491,41 @@ fn shade(uv: vec2f) -> vec4f {
             hit = true;
         }
     }
-    if (hit) {
+    var col = vec3f(0.0);
+    if (!hit) {
+        // The sky, where no land covers it: night above, the brand's dusk
+        // low, a haze of clouds.
+        col = mix(dusk, vec3f(0.006, 0.002, 0.02), smoothstep(0.0, 0.45, above));
+        col += brand(0.0) * 0.05 * smoothstep(0.6, 0.1, above);
+        // (The haze and the stars only where they show.)
+        if (above > 0.0 && above < 0.5) {
+            let cq = vec2f(p.x * 1.6 + t * 0.01, above * 5.0);
+            let cloud = smoothstep(0.45, 0.85, fbm2(cq * vec2f(1.5, 2.5), 5)) * smoothstep(0.0, 0.08, above) * smoothstep(0.5, 0.15, above);
+            col += neon(0.5) * cloud * 0.35;
+        }
+        let sp = p * 90.0;
+        let cell = floor(sp);
+        if (above > 0.05 && hash12(cell) > 0.965) {
+            let twinkle = 0.4 + 0.6 * sin(t * (1.0 + hash12(cell + 7.0) * 3.0) + hash12(cell + 3.0) * TAU);
+            col += vec3f(0.9, 0.85, 1.0) * smoothstep(0.12, 0.0, length(fract(sp) - 0.5)) * (0.2 + uniforms.high * 0.8) * twinkle * smoothstep(0.05, 0.3, above);
+        }
+        // The sun on the horizon: gold to the brand's pink, cut into stripes
+        // that thicken toward its foot.
+        let radius = 0.24 + uniforms.bass * 0.012 + uniforms.beat * 0.006;
+        let sun = vec2f(p.x, above - radius * 0.55);
+        let sd = length(sun);
+        let up = clamp((sun.y + radius) / (2.0 * radius), 0.0, 1.0);
+        let stripes = fract(up * 9.0 + t * 0.25);
+        let gap = smoothstep(0.7, 0.05, up) * 0.75;
+        let cut = smoothstep(gap - px * 40.0, gap, stripes);
+        let disc = clamp((radius - sd) / px, 0.0, 1.0) * select(1.0, cut, up < 0.7);
+        let gold = vec3f(1.0, 0.5, 0.03);
+        col = mix(col, mix(neon(0.5) * 0.75, gold * 0.85, smoothstep(0.2, 0.95, up)), disc);
+        col += neon(0.5) * exp(-max(sd - radius, 0.0) * 7.0) * (0.14 + uniforms.bass * 0.3);
+    } else {
         let pos = ro + rd * dist;
-        let l = land(pos.x, pos.z);
+        let corner = floor(pos.xz / CELL);
+        let l = land(corner, pos.xz / CELL - corner, lifts(corner.x));
         let h = l.x;
         let n = normalize(vec3f(-l.y, 1.0, -l.z));
         // How far one pixel across and one down move the point on the

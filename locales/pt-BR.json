@@ -329,6 +329,9 @@
     "playback_note_web": "O YouTube toca no próprio player, mostrado numa pequena janela de vídeo, como o YouTube exige. A busca precisa de uma chave da Data API; links colados na Busca tocam sem ela."
   },
   "video": {
+    "waves": "Ondas",
+    "fullscreen": "Tela cheia",
+    "exit_fullscreen": "Sair da tela cheia",
     "bars": "Barras",
     "scope": "Osciloscópio",
     "radial": "Radial",
@@ -521,6 +524,7 @@
   "radio": {
     "tagline": "Rádio ao vivo do mundo todo, do Radio Browser.",
     "playback_note": "As estações tocam ao vivo: não há como avançar, e o equalizador não as alcança.",
+    "stream_stopped": "A estação parou de transmitir áudio.",
     "subtitle": "Estações ao vivo do mundo todo, do Radio Browser",
     "explore": "Explorar",
     "saved": "Salvas",

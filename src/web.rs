@@ -175,6 +175,15 @@ const api = {
   // views are iframes with no `allow`, so these get autoplay and DRM as
   // their own embed codes ask, and their messages to the page (the reports
   // of their players) wait here for the app, by origin.
+  // The page in full screen (the Visualizer's): asked for in a press, as
+  // browsers require; one that refuses leaves the page as it is.
+  fullscreen(on) {
+    try {
+      if (on) { if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {}); }
+      else if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    } catch (e) {}
+  },
+  isFullscreen: () => !!document.fullscreenElement,
   pageOrigin: () => location.origin,
   embedListen() {
     if (api._embeds) return;
@@ -256,6 +265,16 @@ pub async fn call(name: &str, args: &[JsValue]) -> Result<JsValue, String> {
         Ok(promise) => JsFuture::from(promise).await.map_err(describe),
         Err(value) => Ok(value),
     }
+}
+
+/// Puts the page in full screen, or back.
+pub fn fullscreen(on: bool) {
+    let _ = call_sync("fullscreen", &[JsValue::from_bool(on)]);
+}
+
+/// Whether the page is in full screen.
+pub fn is_fullscreen() -> bool {
+    call_sync("isFullscreen", &[]).ok().and_then(|v| v.as_bool()).unwrap_or(false)
 }
 
 /// A `blob:` URL of `bytes`, for the audio player.

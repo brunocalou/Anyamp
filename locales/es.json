@@ -329,6 +329,9 @@
     "playback_note_web": "YouTube se reproduce en su propio reproductor, en una pequeña ventana de video, como exige YouTube. Para buscar se necesita una clave de Data API; los enlaces pegados en Buscar se reproducen sin ella."
   },
   "video": {
+    "waves": "Ondas",
+    "fullscreen": "Pantalla completa",
+    "exit_fullscreen": "Salir de pantalla completa",
     "bars": "Barras",
     "scope": "Osciloscopio",
     "radial": "Radial",
@@ -521,6 +524,7 @@
   "radio": {
     "tagline": "Radio en vivo de todo el mundo, de Radio Browser.",
     "playback_note": "Las emisoras se transmiten en vivo: no se puede adelantar, y el ecualizador no las afecta.",
+    "stream_stopped": "La emisora dejó de transmitir audio.",
     "subtitle": "Emisoras en vivo de todo el mundo, de Radio Browser",
     "explore": "Explorar",
     "saved": "Guardadas",
