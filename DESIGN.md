@@ -79,6 +79,7 @@ marquee, visualizer, spinner) do not start, the shader effects pause, and press 
 | Player bar | Start | The kept song shows paused at its place, with no motion; Play resumes there |
 | Home | Recently played row | Appears once something has played; tiles rise in a wave (as Recently added) |
 | Source playlist | Opens | Header rises 8 pt `SLOW`; a spinner holds the list's place until the tracks arrive; entries removed leave at once (put back if the source refuses) |
+| Visualizer | Full screen, what plays | The plate (cover, title, artist) rises 10 pt and fades in at the bottom left, `SLOW`, with the full screen; a new cover cross-fades `BASE`, the names swap at once; reduced motion: appears at once |
 | Video window (YouTube) | Appears | Grows from 0.9, `SLOW`; close button fades in on hover |
 | Radio | Page, tabs | Header rises 8 pt `SLOW`; Explore / Saved is one sliding selection, `BASE`; the map grows in from 0.98 `SLOWER`, the list card rises 8 pt `SLOW` (+60 ms) |
 | Radio | Map drag | The map follows the pointer natively (pan values translate the canvas), 1:1; the camera takes the drag when it ends |

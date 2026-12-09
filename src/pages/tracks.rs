@@ -78,7 +78,15 @@ impl Selection {
                 s.active.set(true);
                 s.all(tracks);
             });
-            on_key("escape", move |_| s.leave());
+            // With nothing selected, Escape is still the window's: a page
+            // opened in full screen binds it after the shell did.
+            on_key("escape", move |_| {
+                if s.active.get_untracked() {
+                    s.leave();
+                } else {
+                    crate::shell::escape_full_screen();
+                }
+            });
         }
         s
     }

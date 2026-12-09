@@ -397,6 +397,31 @@ fn shell() -> impl IntoElement {
         // Over everything of the shell: the Visualizer's stage in full
         // screen, while its page is the one open.
         .child(when(|| stage_full() && route() == Route::Video, crate::pages::video::full_stage))
+        // The Visualizer's full screen has its own Escape.
+        .child(when(|| crate::windows::is_full_screen() == Some(true) && !stage_full(), full_screen_escape))
+}
+
+/// Escape leaves the window's full screen, however it went in (the green
+/// button, the system's menu). Bound only while the window is in full
+/// screen, so Escape otherwise stays with what takes it (a sheet, a
+/// field); a dialog or Now Playing opened in full screen binds its own
+/// Escape later, which comes first.
+fn full_screen_escape() -> impl IntoElement {
+    on_key("escape", |_| escape_full_screen());
+    view().absolute().size(px(0.0))
+}
+
+/// What Escape does when nothing else takes it: the Visualizer's full
+/// screen closes, else the window leaves full screen; out of full screen,
+/// nothing. A binding that holds Escape for something it may not have (a
+/// track list's selection) and a hidden provider page that held the
+/// keyboard ([`crate::plugins::webapp`]) hand it here.
+pub fn escape_full_screen() {
+    if stage_full() {
+        set_stage_full(false);
+    } else {
+        crate::windows::leave_full_screen();
+    }
 }
 
 /// The theme's glow: a wash of the gradient's first color behind the top

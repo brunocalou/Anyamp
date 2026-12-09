@@ -1,8 +1,8 @@
 {
   "name": "Anyamp",
   "id": "dev.anyamp.app",
-  "version": "0.2.4",
-  "build": 6,
+  "version": "0.2.5",
+  "build": 7,
   "rust": ".",
   "root": "App",
   "theme": "theme.json",

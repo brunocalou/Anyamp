@@ -124,6 +124,22 @@ pub fn set_full_screen(on: bool) {
     crate::web::fullscreen(on);
 }
 
+/// Takes the main window out of full screen however it went in (the
+/// system's green button, its menu, [`set_full_screen`]), back to the mode
+/// it had where the app knows it (as [`set_full_screen`]). Elsewhere, and
+/// while it is not in full screen, nothing happens.
+pub fn leave_full_screen() {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use nsh_core::desktop::WindowMode;
+        let Some(main) = main_ref().get_untracked() else { return };
+        if untracked(|| main.state()).is_some_and(|s| s.mode == WindowMode::FullScreen) {
+            let before = BEFORE_FULL.with(std::cell::Cell::take).unwrap_or(WindowMode::Normal);
+            main.set_mode(if cfg!(target_os = "macos") { WindowMode::Normal } else { before });
+        }
+    }
+}
+
 /// Ends the app.
 pub fn quit() {
     #[cfg(not(target_arch = "wasm32"))]

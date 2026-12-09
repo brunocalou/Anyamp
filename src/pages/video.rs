@@ -8,7 +8,7 @@
 //! tunnel, neon ribbons of the waveform and a neon horizon, all in one
 //! select. A label on the stage says whether it hears
 //! the sound or stands in for it. The stage also fills the screen
-//! ([`full_stage`]).
+//! ([`full_stage`]), what plays named at its bottom left.
 
 use std::f32::consts::TAU;
 
@@ -29,7 +29,7 @@ use crate::{
     shell::{self, STAGE_TOP},
     ui::{
         button::{Size as ButtonSize, Variant, icon_button},
-        controls::dropdown,
+        controls::{artwork, dropdown},
         icons::{Icon, icon},
         motion, tokens,
     },
@@ -429,8 +429,8 @@ pub fn page() -> impl IntoElement {
 
 /// The stage, filling its parent: the effect drawn from the sound (the
 /// video's player sits over it while a video plays, [`player::host`]), and
-/// what it says: where the sound comes from (not in full screen, where
-/// nothing is written over the picture), or that nothing plays.
+/// what it says: where the sound comes from (not in full screen, which
+/// names what plays instead, [`full_track`]), or that nothing plays.
 fn stage(full: bool) -> impl IntoElement {
     let effect = computed(|| settings::get(|s| s.video_effect));
     let frame = visuals::frames();
@@ -482,7 +482,8 @@ const CONTROLS_REST_MS: f64 = 2500.0;
 /// [`shell::set_stage_full`] shows over the shell while the Visualizer is
 /// open. Escape, its button (shown while the pointer moves) or leaving the
 /// window's full screen by the system's own ways brings the page back, and
-/// the window to the mode it had.
+/// the window to the mode it had. What plays is named at its bottom left
+/// ([`full_track`]) while the effects draw (a video has its own titles).
 pub fn full_stage() -> impl IntoElement {
     crate::windows::set_full_screen(true);
     cleanup(|| {
@@ -520,6 +521,10 @@ pub fn full_stage() -> impl IntoElement {
         })
         .bind_motion(&motion::entering(motion::rise(0.0, motion::BASE, 0.0)))
         .child(stage(true))
+        .child(when(
+            || player::current().is_some() && player::video().is_none() && player::embed().is_none(),
+            full_track,
+        ))
         .child(
             view()
                 .absolute()
@@ -535,6 +540,51 @@ pub fn full_stage() -> impl IntoElement {
                         shell::set_stage_full(false)
                     })
                     .text_color(white()),
+                ),
+        )
+}
+
+/// How far the full screen's track sits from the window's edges.
+const TRACK_INSET: f32 = 24.0;
+
+/// What plays, at the full screen's bottom left: its cover, title and
+/// artist, as the player bar shows them, on a dark plate so they read over
+/// any picture. It only tells: pointer events pass through it.
+fn full_track() -> impl IntoElement {
+    view()
+        .absolute()
+        .left(px(TRACK_INSET))
+        .bottom(px(TRACK_INSET))
+        .max_w(move || px((window().width.0 - TRACK_INSET * 2.0).clamp(0.0, 460.0)))
+        .flex_row()
+        .items_center()
+        .gap_3()
+        .p_2()
+        .pr_4()
+        // The cover's corners (10) and the plate's padding (8) around them.
+        .rounded(px(18.0))
+        .bg(black().opacity(0.45))
+        .pointer_events(PointerEvents::None)
+        .test_id("full-track")
+        .bind_motion(&motion::entering(motion::rise(10.0, motion::SLOW, 0.0)))
+        .child(artwork(|| player::current().and_then(|t| t.artwork), 56.0, 10.0))
+        .child(
+            view()
+                .flex_shrink(1.0)
+                .min_w(px(0.0))
+                .gap(px(2.0))
+                .child(
+                    text(|| player::current().map(|t| t.title).unwrap_or_default())
+                        .text_size(px(16.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .number_of_lines(1)
+                        .text_color(white()),
+                )
+                .child(
+                    text(|| player::current().map(|t| t.artist_or_unknown()).unwrap_or_default())
+                        .text_size(px(13.0))
+                        .number_of_lines(1)
+                        .text_color(white().opacity(0.7)),
                 ),
         )
 }

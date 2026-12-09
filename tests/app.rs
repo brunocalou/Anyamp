@@ -786,6 +786,67 @@ fn a_phones_player_bar_shows_the_track_and_opens_now_playing() -> Result<(), Str
     Ok(())
 }
 
+#[test]
+fn the_full_screen_visualizer_names_what_plays() -> Result<(), String> {
+    let track = serde_json::json!({ "id": "local:a", "source": "local", "title": "Stage Song", "artist": "Band", "duration_ms": 240_000, "locator": "a" });
+    let queue = serde_json::json!({ "tracks": [track], "index": 0 });
+    let mut app = start_with([("anyamp.player.queue".to_owned(), queue.to_string())]);
+    app.wait_for("Stage Song")?;
+    app.press("label:Visualizer")?;
+    // The page says what plays in its header; the full screen has none.
+    assert_eq!(app.screen().count("id:full-track")?, 0);
+    app.press("label:Full screen")?;
+    app.wait_for("id:full-track >> Stage Song")?;
+    app.wait_for("id:full-track >> Band")?;
+    // At the window's bottom left, as the player bar has it.
+    let b = app.screen().layout("id:full-track")?.ok_or("no plate")?.bounds;
+    assert_eq!(b.origin.x.0, 24.0);
+    assert_eq!(b.origin.y.0 + b.size.height.0, 820.0 - 24.0);
+    app.press("label:Exit full screen")?;
+    app.wait_for("label:Full screen")?;
+    assert_eq!(app.screen().count("id:full-track")?, 0);
+    Ok(())
+}
+
+#[test]
+fn escape_leaves_the_visualizers_full_screen_and_the_windows() -> Result<(), String> {
+    use nsh_core::desktop::WindowMode;
+    // A Mac's: the app has windows of its own, and a full screen.
+    let root = Root::of::<nsh_app_anyamp::App>().translations_json(&translations());
+    let mut config = EngineConfig { viewport: Size::new(Points(1280.0), Points(820.0)), ..EngineConfig::new(root) };
+    config.environment.os = nsh_engine::Os::MacOs;
+    let mut app = Headless::start(config).map_err(|e| e.to_string())?;
+    app.wait_for("All your music. Every source. One player.")?;
+    app.press("label:Visualizer")?;
+    app.press("label:Full screen")?;
+    app.wait_for("label:Exit full screen")?;
+    let mode = |app: &mut Headless| app.window_state("main").map(|s| s.map(|s| s.mode));
+    assert_eq!(mode(&mut app)?, Some(WindowMode::FullScreen));
+    app.press_key("escape")?;
+    app.wait_for("label:Full screen")?;
+    assert_eq!(app.screen().count("label:Exit full screen")?, 0);
+    assert_eq!(mode(&mut app)?, Some(WindowMode::Normal));
+    Ok(())
+}
+
+#[test]
+fn the_bars_times_keep_to_one_line_past_an_hour() -> Result<(), String> {
+    // The bar with a track `ms` long, and how tall its length (`time`) is.
+    let bar = |ms: u64, time: &str| -> Result<(Headless, f32), String> {
+        let track = serde_json::json!({ "id": "local:a", "source": "local", "title": "Long Mix", "duration_ms": ms, "locator": "a" });
+        let queue = serde_json::json!({ "tracks": [track], "index": 0 });
+        let mut app = start_with([("anyamp.player.queue".to_owned(), queue.to_string())]);
+        app.wait_for(time)?;
+        let height = app.screen().layout(time)?.ok_or(format!("no {time}"))?.bounds.size.height.0;
+        Ok((app, height))
+    };
+    // An hour's digits widen the label instead of breaking it in two.
+    let (_short, one_line) = bar(240_000, "4:00")?;
+    let (_long, past_an_hour) = bar(7_057_000, "1:57:37")?;
+    assert_eq!(past_an_hour, one_line);
+    Ok(())
+}
+
 // Pasted links: a Spotify, YouTube or SoundCloud address becomes its track
 // from the provider's oEmbed answer, with no key or sign-in (the network is
 // stubbed: nothing leaves the test).

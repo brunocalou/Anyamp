@@ -166,6 +166,7 @@ fn on_answer(data: &str) {
             "space" => crate::player::toggle(),
             "mod+right" => crate::player::next(),
             "mod+left" => crate::player::previous(),
+            "escape" => crate::shell::escape_full_screen(),
             _ => {}
         }
         return;
@@ -248,8 +249,9 @@ pub fn host() -> impl IntoElement {
 /// player behind Anyamp's. The page is never the user's to type in, so
 /// its listeners never hear a real key (the app drives it by script, with
 /// untrusted events, which still pass), and the player's keys (Space,
-/// mod+←/→) go to the app's player: its bindings, keys that edit text,
-/// stay silent while a web view has the keyboard.
+/// mod+←/→) go to the app's player, and Escape out of full screen
+/// ([`crate::shell::escape_full_screen`]): their bindings, keys that edit
+/// text, stay silent while a web view has the keyboard.
 const KEY_GUARD: &str = r#"
 if (!window.__anyampKeyGuard) {
   window.__anyampKeyGuard = true;
@@ -265,6 +267,7 @@ if (!window.__anyampKeyGuard) {
       if (plain && e.key === ' ') key = 'space';
       else if (modOnly && e.key === 'ArrowRight') key = 'mod+right';
       else if (modOnly && e.key === 'ArrowLeft') key = 'mod+left';
+      else if (plain && e.key === 'Escape') key = 'escape';
       // The app's other shortcuts (⌘Q, ⌘W, ...) go on to its menus: a key
       // the page prevents is one the web view keeps.
       if (mod && !key) return;

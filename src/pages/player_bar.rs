@@ -86,7 +86,8 @@ fn transport_with(size: f32, full: impl Fn() -> bool + Copy + 'static) -> View {
         }))
 }
 
-/// Elapsed, the seek slider, and the length.
+/// Elapsed, the seek slider, and the length. The times keep to one line:
+/// past an hour (a long mix, a radio left on) they widen instead.
 pub fn progress_row() -> View {
     let time = |ms: u64| format_time(ms);
     view()
@@ -98,7 +99,9 @@ pub fn progress_row() -> View {
             text(move || time(player::position()))
                 .text_size(px(11.5))
                 .tabular_nums()
-                .w(px(42.0))
+                .number_of_lines(1)
+                .min_w(px(42.0))
+                .flex_shrink_0()
                 .text_right()
                 .text_color(move || tokens::muted_foreground()),
         )
@@ -108,7 +111,9 @@ pub fn progress_row() -> View {
             text(move || if player::is_live() { String::new() } else { player::duration().map(time).unwrap_or_else(|| "–:––".into()) })
                 .text_size(px(11.5))
                 .tabular_nums()
-                .w(px(42.0))
+                .number_of_lines(1)
+                .min_w(px(42.0))
+                .flex_shrink_0()
                 .text_color(move || tokens::muted_foreground()),
         )
 }
