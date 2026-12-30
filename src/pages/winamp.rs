@@ -739,7 +739,7 @@ fn focus_main() {
 /// Opens files as Winamp's eject did: they replace the queue and play.
 fn eject() {
     crate::ui::root::spawn_task(async {
-        match library::import_local_tracks().await {
+        match library::import_local_tracks(library::Import::Files).await {
             Ok((_, tracks)) if !tracks.is_empty() => player::play_list(tracks, 0),
             Ok(_) => {}
             Err(e) => toast::error(e),
@@ -1646,8 +1646,8 @@ fn menu_entries(m: PlMenu, editor: Editor) -> (f32, &'static str, Vec<MenuEntry>
                     shell::go(shell::Route::Search);
                     focus_main();
                 })),
-                ("pla_dir", t!("winamp.add_dir"), Rc::new(add_files)),
-                ("pla_file", t!("winamp.add_file"), Rc::new(add_files)),
+                ("pla_dir", t!("winamp.add_dir"), Rc::new(|| add(library::Import::Folders))),
+                ("pla_file", t!("winamp.add_file"), Rc::new(|| add(library::Import::Files))),
             ],
         ),
         PlMenu::Remove => (
@@ -1768,9 +1768,9 @@ fn menus(skin: Rc<Skin>, s: f32, editor: Editor, h: impl Fn() -> f32 + Copy + 's
 }
 
 /// Adds songs at the end of the queue.
-fn add_files() {
-    crate::ui::root::spawn_task(async {
-        match library::import_local_tracks().await {
+fn add(what: library::Import) {
+    crate::ui::root::spawn_task(async move {
+        match library::import_local_tracks(what).await {
             Ok((_, tracks)) if !tracks.is_empty() => player::enqueue(tracks),
             Ok(_) => {}
             Err(e) => toast::error(e),

@@ -587,7 +587,7 @@ pub fn cycle_repeat() {
 
 fn random_below(n: usize) -> usize {
     let mut b = [0_u8; 4];
-    let _ = getrandom::getrandom(&mut b);
+    let _ = getrandom::fill(&mut b);
     (u32::from_le_bytes(b) as usize) % n.max(1)
 }
 

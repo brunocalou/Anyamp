@@ -44,6 +44,7 @@
     "no_playlists_yet": "还没有播放列表。"
   },
   "library": {
+    "add_folder": "添加文件夹",
     "add_music": "添加音乐",
     "all": "全部",
     "audio_files": "音频文件",
@@ -51,7 +52,8 @@
     "empty_title": "这里还什么都没有",
     "empty_body": "添加这台电脑上的歌曲和文件夹。你从其他来源保存的歌曲也会显示在这里。",
     "filter": "按标题、艺人或专辑筛选",
-    "import_title": "添加歌曲或文件夹",
+    "import_title": "添加歌曲",
+    "import_folders_title": "添加文件夹",
     "imported": "已添加 %{count} 首歌曲",
     "count_one": "1 首歌曲",
     "imported_one": "已添加 1 首歌曲",

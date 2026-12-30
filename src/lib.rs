@@ -36,15 +36,14 @@ mod windows;
 
 use nsh_core::prelude::*;
 
+#[doc(hidden)]
+#[cfg(not(target_arch = "wasm32"))]
+pub use windows::keep_process;
+
 /// The app's UI set (`nsh.json` `"rust"`).
 #[native_module("anyamp/native")]
 fn native(registry: &mut Registry) {
     registry.register::<App>();
-    // NSH's update window (the new version's notes as Markdown, scrolling)
-    // comes with nsh-base's `TextView` part, which a Rust app's runner only
-    // links when the app uses a `TextView`: without it the system's alert
-    // asks, with the notes cut short and their Markdown shown raw.
-    nsh_base::parts::text_view(registry);
 }
 
 /// The app's root: the stores, the player's engine and the shell.

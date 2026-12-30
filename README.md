@@ -10,15 +10,16 @@ color themes (presets, or your own) in system/light/dark, in English, Spanish, B
 nsh run                 # macOS window
 nsh run --target web    # in the browser (needs `llvm-ar` on PATH: export PATH="/opt/homebrew/opt/llvm/bin:$PATH")
 cargo test              # unit tests and headless UI flows
-nsh package --target macos   # .app in .nsh/out
+nsh package --target macos --sign -   # .app in .nsh/out (signed ad hoc)
 nsh package --target web     # static site in .nsh/out
 scripts/deploy-web.sh        # build the web version and publish it to Cloudflare Pages (https://anyamp.pages.dev)
 scripts/release.sh           # build macOS, Windows and Linux, sign and publish the update (below)
 ```
 
-Anyamp builds with NSH's nightly (`main`): its crates come from Git at the commit `Cargo.toml` pins, and the `nsh`
-CLI must be the nightly built from that same commit (`nsh upgrade nightly`; `nsh --version` shows it). When the
-nightly moves on, upgrade the CLI and move every `rev` in `Cargo.toml` to its commit together. NSH's runners take
+Anyamp builds with NSH 0.12.0 from crates.io, and the `nsh` CLI must be the same release (`nsh --version` shows it;
+`curl -fsSL https://nsh.dev/install.sh | NSH_VERSION=v0.12.0 sh` installs it). Upgrade the CLI and the `nsh-*` crates in
+`Cargo.toml` together. The web target also needs the `wasm-bindgen` CLI at `Cargo.lock`'s version
+(`cargo install wasm-bindgen-cli --version 0.2.131 --locked`). NSH's runners take
 exactly the platform-crate features `Cargo.toml` turns on (`svg`, `updater`, `net`, `media`, ...), so a runtime
 feature the app needs is listed there.
 
@@ -152,11 +153,12 @@ The map is Natural Earth's 1:110m countries (public domain), packed into `assets
 
 The keyboard's play/pause, next and previous keys control Anyamp. On macOS Anyamp registers with the system's Now
 Playing (`MPRemoteCommandCenter`), which also shows the track in Control Center and lets it seek; on the web the
-browser's Media Session does the same.
+browser's Media Session does the same. Windows' media controls and Linux's MPRIS go through NSH's media session: they show
+the track and play, pause and stop it (it has no next, previous or seeking yet).
 
 ## Sources
 
-- **Local files**: add songs or folders (tags and covers are read with `lofty`). On the desktops, Search's Local tab also
+- **Local files**: add songs (*Add music*) or whole folders (*Add folder*, on the desktops) (tags and covers are read with `lofty`). On the desktops, Search's Local tab also
   lists every song in your home folder (Music, Downloads, Desktop, Documents and their subfolders; hidden, system and
   code folders and files under 100 KB are skipped), found in the background and kept between runs. On the web, files are copied into the
   browser's IndexedDB.

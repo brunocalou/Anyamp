@@ -172,7 +172,7 @@ const api = {
   },
   audioWaveform() { const a = api.audio(); a.an.getByteTimeDomainData(a.time); return a.time; },
   // Providers' embedded players (YouTube, Spotify, SoundCloud): NSH's web
-  // views are iframes with no `allow`, so these get autoplay and DRM as
+  // views allow only the clipboard, so these get autoplay and DRM as
   // their own embed codes ask, and their messages to the page (the reports
   // of their players) wait here for the app, by origin.
   // The page in full screen (the Visualizer's): asked for in a press, as

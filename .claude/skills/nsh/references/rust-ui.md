@@ -2,10 +2,10 @@
 
 Read [rust.md](rust.md) first. This page goes family by family: the real constructor, the props and events that matter,
 one snippet, and what trips people up. Full prop tables and Rust examples are at
-`https://nsh.dev/elements/{name}.md` (`website/elements/` in an NSH checkout).
+`https://nsh.dev/elements/{kebab-case-name}.md` (`website/elements/` in an NSH checkout).
 Check the project’s resolved crate source when its version differs from the site.
 
-Host elements come from `nsh_core::prelude`: `view`, `text`, `scroll`, `image`, `svg`, `virtual_list`, `canvas`,
+Host elements come from `nsh_core::prelude`: `view`, `text`, `scroll`, `image`, `svg`, `list`, `canvas`,
 `video`, `web_view`. Everything else comes from `nsh_base`, including `input`, which the prelude does **not** export.
 
 ## Rules for all of nsh_base
@@ -75,7 +75,7 @@ pub fn docs() -> impl IntoElement {
 
 `input()` setters: `value`, `default_value`, `placeholder`, `placeholder_color`, `caret_color`, `selection_color`,
 `masked`, `multiline`, `readonly`, `max_length`, `keyboard_type`, `return_key_type`, `submit_behavior`, `auto_capitalize`,
-`auto_correct`, `auto_fill`, `auto_focus`, `selected_range`. Listeners: `on_change(&str)`, `on_submit(&str)`, `on_focus`,
+`auto_correct`, `spell_check`, `auto_fill`, `auto_focus`, `selected_range`. Listeners: `on_change(&str)`, `on_submit(&str)`, `on_focus`,
 `on_blur`, `on_key_press(&str)`, `on_selection_change`, `on_composition_change`, `on_paste`.
 
 ```rust
@@ -146,7 +146,8 @@ fn shortcuts(find: Signal<bool>) {
 }
 ```
 
-- Controlled input: `.value` and `.on_change` together. Without `.on_change` writing the signal, typing is thrown back.
+- Controlled input: `.value` and `.on_change` together. A write to the signal puts the input back to it, even one that
+  leaves the signal as it was (a rejected letter goes); until something writes it, the input keeps what was typed.
   For a value the app never reads while typing, `.default_value` is simpler and avoids a round trip per key.
 - Do not transform text on a CJK composition. While `on_composition_change` reports composing, do not search or rewrite
   `value`: it breaks pinyin. See `website/docs/forms-and-keyboard.md`, "Controlled and uncontrolled inputs".
@@ -373,7 +374,7 @@ fn header(routes: Signal<Vec<Route>>, title: impl IntoReactive<SharedString>) ->
         .child(text(title).font_weight(FontWeight::SEMIBOLD))
 }
 
-fn inbox(routes: Signal<Vec<Route>>) -> Screen {
+fn inbox(routes: Signal<Vec<Route>>) -> NavPage {
     nav_page().title("Inbox").header(header(routes, "Inbox")).child(
         scroll().flex_1().children((1..=5).map(move |id| {
             view()
@@ -384,7 +385,7 @@ fn inbox(routes: Signal<Vec<Route>>) -> Screen {
     )
 }
 
-fn message(routes: Signal<Vec<Route>>, id: u32) -> Screen {
+fn message(routes: Signal<Vec<Route>>, id: u32) -> NavPage {
     let title = format!("Message {id}");
     nav_page()
         .title(title.clone())
@@ -475,7 +476,7 @@ fn sections() -> impl IntoElement {
 
 ## Lists and virtualized data
 
-Use `virtual_list(count, |at| row)` for anything that can grow. The list is native: cells are recycled, and only the rows
+Use `list(count, |at| row)` for anything that can grow. The list is native: cells are recycled, and only the rows
 near the viewport exist.
 
 **A cell's closure runs once per cell, not once per row.** A cell shows other rows as it is reused. `at` is a `Position`,
@@ -499,7 +500,7 @@ fn Feed() -> impl IntoElement {
     // Per-item state lives in data, by id. Not in a signal in the row.
     let liked = signal(HashSet::<u32>::new());
     let list = element_ref();
-    virtual_list(move || posts.with(Vec::len), move |at| {
+    list(move || posts.with(Vec::len), move |at| {
         // The current row's post. A memo, so bindings run only when it changes.
         let post = computed(move || posts.with(|p| p.get(at.index()).cloned()));
         let id = move || post.with(|p| p.as_ref().map_or(0, |p| p.id));
@@ -536,7 +537,7 @@ Wrong, and looks right on the first screen:
 use nsh_core::prelude::*;
 
 fn wrong(titles: Signal<Vec<SharedString>>) -> impl IntoElement {
-    virtual_list(move || titles.with(Vec::len), move |at| {
+    list(move || titles.with(Vec::len), move |at| {
         // Read once: this cell shows the first row it was given, forever.
         let title = titles.with(|t| t[at.index()].clone());
         // A signal in a cell travels with the cell to the next row.
@@ -665,7 +666,7 @@ fn quotes() -> impl IntoElement {
 `editor()` (feature `editor`, on by default) is a code editor with highlighting, folding, search and diagnostics.
 
 ```rust
-use nsh_base::{Editor, EditorApi, editor};
+use nsh_base::{Editor, EditorApi, EditorChange, editor};
 use nsh_core::prelude::*;
 
 fn code() -> impl IntoElement {
@@ -683,7 +684,7 @@ fn code() -> impl IntoElement {
             editor()
                 .value(move || Some(source.get()))
                 .language("rust")
-                .on_change(move |value: &SharedString| source.set(value.clone()))
+                .on_change(move |change: &EditorChange| source.set(change.value.clone()))
                 .read_only(false)
                 .soft_wrap(true)
                 .font_size(px(13.0))
@@ -694,7 +695,8 @@ fn code() -> impl IntoElement {
 ```
 
 - `.value` takes an `Option`, so its closure returns `Some(..)`. Each keystroke sends the whole text through `on_change`.
-  For a large file, use `.default_value(..)` and read the text only when saving.
+  For a large file, use `.default_value(..)` and read the text only when saving. `change.edits` has the separate edits,
+  for an app that keeps its own copy of the text (a syntax tree, a language server's document).
 - Give it `.flex_1()` or a height. It scrolls itself, so do not put it in a `scroll`.
 - `font_size`, `line_height` and `font_family` are props, not styles, because the editor measures text itself.
 - Part colors come from `.classes(..)` and `.styles(..)` (`EditorClasses`, `EditorStyles`).

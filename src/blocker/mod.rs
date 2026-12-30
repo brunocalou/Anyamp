@@ -146,7 +146,7 @@ fn lists() -> Vec<(String, String)> {
     (0..zip.len())
         .filter_map(|i| {
             let file = zip.by_index_raw(i).ok()?;
-            let name = file.name().strip_suffix(".json")?.to_owned();
+            let name = file.name().ok()?.strip_suffix(".json")?.to_owned();
             Some((name.clone(), format!("anyamp-{name}-{:08x}", file.crc32())))
         })
         .collect()

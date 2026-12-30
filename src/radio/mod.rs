@@ -208,7 +208,7 @@ async fn servers() -> Vec<String> {
         // A random first server.
         if names.len() > 1 {
             let mut b = [0_u8; 1];
-            let _ = getrandom::getrandom(&mut b);
+            let _ = getrandom::fill(&mut b);
             let first = b[0] as usize % names.len();
             names.rotate_left(first);
         }

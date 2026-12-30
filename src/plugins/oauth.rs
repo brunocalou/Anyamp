@@ -54,7 +54,7 @@ fn now_ms() -> u64 {
 
 fn random_url_safe(bytes: usize) -> String {
     let mut buf = vec![0_u8; bytes];
-    let _ = getrandom::getrandom(&mut buf);
+    let _ = getrandom::fill(&mut buf);
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(buf)
 }
 

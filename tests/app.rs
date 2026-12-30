@@ -1,7 +1,7 @@
 //! The app's flows on the real engine, headless, at desktop size.
 
 use nsh_engine::{EngineConfig, Points, Root, Size};
-use nsh_testing::{Headless, MemoryStorage};
+use nsh_testing::{DialogAnswer, Headless, MemoryStorage};
 
 /// The app's `locales/` files as the build compiles them: flat keys by
 /// language.
@@ -30,6 +30,13 @@ fn translations() -> String {
         all.insert(tag.to_owned(), serde_json::Value::Object(out));
     }
     serde_json::Value::Object(all).to_string()
+}
+
+/// The app, for a test of many in this process: quitting one leaves the
+/// process to the others.
+fn root() -> Root {
+    nsh_app_anyamp::keep_process();
+    Root::of::<nsh_app_anyamp::App>().translations_json(&translations())
 }
 
 fn start() -> Headless {
@@ -64,7 +71,7 @@ fn phone() -> Size<Points> {
 
 fn start_at(viewport: Size<Points>, storage: impl IntoIterator<Item = (String, String)>) -> Headless {
     scan_home();
-    let root = Root::of::<nsh_app_anyamp::App>().translations_json(&translations());
+    let root = root();
     let mut app = Headless::start(EngineConfig {
         viewport,
         storage: Some(MemoryStorage::new(storage)),
@@ -175,7 +182,7 @@ fn start_with_tracks() -> Headless {
         {"id": "local:b", "source": "local", "title": "Bravo", "locator": "/b.mp3"},
         {"id": "local:c", "source": "local", "title": "Charlie", "locator": "/c.mp3"}
     ]);
-    let root = Root::of::<nsh_app_anyamp::App>().translations_json(&translations());
+    let root = root();
     let mut app = Headless::start(EngineConfig {
         viewport: Size::new(Points(1280.0), Points(820.0)),
         storage: Some(MemoryStorage::new([("anyamp.library".to_owned(), tracks.to_string())])),
@@ -512,34 +519,40 @@ fn a_custom_theme_is_saved_edited_and_deleted() -> Result<(), String> {
     // Deleted after asking (and not when cancelled), it leaves the gallery.
     app.press("text:Themes")?;
     app.press("label:Options for Ocean Drive")?;
+    app.answer_dialogs_myself();
     app.press("text:Delete")?;
-    app.wait_for("Delete “Ocean Drive”?")?;
-    app.press("text:Cancel")?;
-    app.wait_for_gone("text:Delete “Ocean Drive”?", std::time::Duration::from_secs(2))?;
+    assert_eq!(asked(&app).as_deref(), Some("Delete “Ocean Drive”?"));
+    app.answer_dialog(DialogAnswer::Press("Cancel".into()))?;
     app.press("label:Options for Ocean Drive")?;
     app.press("text:Delete")?;
-    app.wait_for("Delete “Ocean Drive”?")?;
-    app.press("text:Delete")?;
+    app.answer_dialog(DialogAnswer::Press("Delete".into()))?;
     app.wait_for("Deleted “Ocean Drive”.")?;
     app.wait_for_gone("text:YOUR THEMES", std::time::Duration::from_secs(2))?;
     assert_eq!(app.screen().count("label:Ocean Drive")?, 0);
     Ok(())
 }
 
+/// The title of the alert the app asks with.
+fn asked(app: &Headless) -> Option<String> {
+    app.pending_dialog().and_then(|d| d.title.clone())
+}
+
 #[test]
-fn deleting_a_playlist_asks_in_the_app() -> Result<(), String> {
+fn deleting_a_playlist_asks_first() -> Result<(), String> {
     let mut app = start();
+    app.answer_dialogs_myself();
     app.press("label:New playlist")?;
     app.wait_for("This playlist is empty")?;
-    // Cancelled, it stays.
-    app.press("label:Delete playlist")?;
-    app.wait_for("The playlist goes away. Its tracks stay in your library.")?;
-    app.press("text:Cancel")?;
-    app.wait_for_gone("text:The playlist goes away. Its tracks stay in your library.", std::time::Duration::from_secs(2))?;
-    app.wait_for("This playlist is empty")?;
+    // Cancelled by its button or closed (Escape), it stays.
+    for answer in [DialogAnswer::Press("Cancel".into()), DialogAnswer::Dismiss] {
+        app.press("label:Delete playlist")?;
+        assert!(asked(&app).is_some());
+        app.answer_dialog(answer)?;
+        app.wait_for("This playlist is empty")?;
+    }
     // Confirmed, it goes and the library shows.
     app.press("label:Delete playlist")?;
-    app.press("text:Delete")?;
+    app.answer_dialog(DialogAnswer::Press("Delete".into()))?;
     app.wait_for("Nothing here yet")?;
     Ok(())
 }
@@ -812,7 +825,7 @@ fn the_full_screen_visualizer_names_what_plays() -> Result<(), String> {
 fn escape_leaves_the_visualizers_full_screen_and_the_windows() -> Result<(), String> {
     use nsh_core::desktop::WindowMode;
     // A Mac's: the app has windows of its own, and a full screen.
-    let root = Root::of::<nsh_app_anyamp::App>().translations_json(&translations());
+    let root = root();
     let mut config = EngineConfig { viewport: Size::new(Points(1280.0), Points(820.0)), ..EngineConfig::new(root) };
     config.environment.os = nsh_engine::Os::MacOs;
     let mut app = Headless::start(config).map_err(|e| e.to_string())?;
@@ -878,7 +891,7 @@ fn start_with_oembeds() -> Headless {
         ),
         ("GET https://www.youtube.com/oembed?*".to_owned(), not_found),
     ]);
-    let root = Root::of::<nsh_app_anyamp::App>().translations_json(&translations());
+    let root = root();
     let mut app = Headless::start(EngineConfig {
         viewport: Size::new(Points(1280.0), Points(820.0)),
         storage: Some(MemoryStorage::new([])),
@@ -918,5 +931,55 @@ fn a_link_to_nothing_says_so() -> Result<(), String> {
     let mut app = start_with_oembeds();
     app.type_text("text:Artists, songs, albums, or a link", "https://youtu.be/aaaaaaaaaaa")?;
     app.wait_for("That link doesn't lead to a track Anyamp can play.")?;
+    Ok(())
+}
+
+#[test]
+fn add_folder_adds_the_songs_in_it() -> Result<(), String> {
+    use nsh_core::file_dialog::{FileRequest, OpenDialogKind};
+    let folder = std::env::temp_dir().join(format!("anyamp-add-folder-{}", std::process::id()));
+    std::fs::create_dir_all(folder.join("Disc 1")).map_err(|e| e.to_string())?;
+    std::fs::write(folder.join("Disc 1/Deep_Cut.mp3"), b"").map_err(|e| e.to_string())?;
+    std::fs::write(folder.join("cover.txt"), b"").map_err(|e| e.to_string())?;
+    let mut app = start();
+    app.on_open_dialog(vec![folder.clone()])?;
+    app.press("label:Library")?;
+    app.press("text:Add folder")?;
+    app.wait_for("Deep Cut")?;
+    app.wait_for("1 track")?;
+    let kinds: Vec<_> = app
+        .screen()
+        .file_requests()
+        .iter()
+        .filter_map(|r| if let FileRequest::OpenDialog(d) = r { Some((d.kind, d.multiple)) } else { None })
+        .collect();
+    assert_eq!(kinds, [(OpenDialogKind::Folders, true)]);
+    std::fs::remove_dir_all(&folder).map_err(|e| e.to_string())
+}
+
+#[test]
+fn the_volume_moves_by_the_keyboard() -> Result<(), String> {
+    // On a desktop, whose Tab stops at every control.
+    let mut config = EngineConfig { viewport: Size::new(Points(1280.0), Points(820.0)), ..EngineConfig::new(root()) };
+    config.environment.os = nsh_engine::Os::Linux;
+    let mut app = Headless::start(config).map_err(|e| e.to_string())?;
+    app.wait_for("All your music. Every source. One player.")?;
+    let volume = |app: &Headless| -> Result<Option<String>, String> {
+        Ok(app.screen().accessibility(Some("label:Volume"))?.and_then(|n| n.value))
+    };
+    // Tab reaches it (Home does nothing to the stops before it).
+    for _ in 0..60 {
+        app.press_key("tab")?;
+        app.press_key("home")?;
+        if volume(&app)?.as_deref() == Some("0") {
+            break;
+        }
+    }
+    assert_eq!(volume(&app)?.as_deref(), Some("0"));
+    app.press_key("pageup")?;
+    app.press_key("right")?;
+    assert_eq!(volume(&app)?.as_deref(), Some("11"));
+    app.press_key("end")?;
+    assert_eq!(volume(&app)?.as_deref(), Some("100"));
     Ok(())
 }

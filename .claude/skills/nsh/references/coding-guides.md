@@ -1,7 +1,7 @@
 ---
 title: Coding Guides
 description: "Architecture and coding conventions for maintainable Native Shell apps and component libraries, in TSX and Rust."
-order: 29.5
+order: 100
 group: ui
 ---
 
@@ -221,7 +221,7 @@ distinction explicit:
 | `computed(fn)` | When created | A signal it read changes |
 | `effect(fn)` | After the elements of the pass exist | A signal it read changes |
 | A row of `each` / `<Each>` | When its key first appears | Never; its item and index signals change |
-| A cell of `virtual_list` / `<List>` | Once per cell | Never; the cell is given other rows |
+| A cell of `list` / `<List>` | Once per cell | Never; the cell is given other rows |
 
 - the component that runs is the **owner**: effects, computed values, tasks, timers, key bindings and cleanups created
   while it runs belong to it and are disposed with it;
@@ -726,6 +726,10 @@ the useful part of Tailwind's model: named type, spacing and size steps instead 
 Let text containers grow with their text: give them minimum heights and padding rather than fixed heights. A custom
 component that combines scaled text with fixed geometry around it must document why that part should not grow.
 
+An embedding app's interface zoom (`set_ui_scale`) grows the whole interface, lengths and text together, and needs no
+code in the app: lengths stay the app's points and `windowSize()` is the window it lays out in, a smaller one when
+zoomed in. Layouts that follow `windowSize()` and the size classes adapt to it as they adapt to a smaller window.
+
 Treat every arbitrary point value and raw color constructor in app UI as a review finding. Accept it only for a
 documented physical or platform boundary, measured runtime geometry, raster or data color, or the theme definition
 itself. Convenience and matching a screenshot are not valid exceptions.
@@ -800,7 +804,8 @@ Make focus ownership explicit:
 Composite widgets should implement the complete navigation model (arrow movement, Home / End or page movement where
 appropriate, confirmation, cancellation and Tab behavior) rather than a few isolated shortcuts.
 
-Overlays dismiss from the top: Escape and the Android back button go to the top overlay that listens (`onCancel`).
+Overlays dismiss from the top: Escape and the Android back button go to the top overlay that listens (`onCancel`) in the
+window where the key is pressed.
 Handle rapid close and open sequences without acting on an intermediate, already-closing surface.
 
 ## Async work and side effects
@@ -912,7 +917,7 @@ padding and margin (read the values with their accessors), which follow rotation
 
 ## Lists, tables, and large data
 
-Prefer [`List`](./lists.md) (`virtual_list` in Rust) for collections that can grow, including chat timelines, feeds and history. Reserve a scroll view with ordinary children for small, bounded content. Keep row
+Prefer [`List`](./lists.md) (`list` in Rust) for collections that can grow, including chat timelines, feeds and history. Reserve a scroll view with ordinary children for small, bounded content. Keep row
 identity separate from visible position and avoid copying the full data set on every update. Let the list own
 recycling, scroll coordination and the visible range while row functions own row presentation.
 
@@ -953,7 +958,7 @@ const liked = signal<Set<number>>(new Set());
 ```rust tabs
 let liked = signal(HashSet::<u32>::new());
 
-virtual_list(move || posts.with(Vec::len), move |at| {
+list(move || posts.with(Vec::len), move |at| {
     let post = computed(move || posts.with(|p| p[at.index()].clone()));
     view()
         .flex_row()
@@ -1066,6 +1071,7 @@ word (`readonly`, `multiline`).
 | A phase | `<act>Start`, `<act>End` | `onPanStart`, `onLoadStart` |
 | The mouse over a view | `Enter` / `Move` / `Leave`, the DOM's | `onMouseEnter`, `onMouseMove`, `onMouseLeave` |
 | A mouse button's release | `Up`, the DOM's | `onMouseUp` |
+| A non-primary mouse click | `AuxClick`, the DOM's | `onAuxClick` |
 | Starting to listen | `on(event, listener)`, returns `() => void` | `host.on(name, l)`, `BackHandler.on("press", l)` |
 | A value of the environment | An accessor, `set<Value>` beside it | `colorScheme()`, `setColorScheme` |
 | A read-only boolean | `is<Adjective>`, `has<Noun>` | `isAvailable` |
@@ -1243,6 +1249,45 @@ For each change, the agent should be able to name:
 
 Generated code must be reviewed and tested by a person. "Compiles" is not a UI quality bar, and a broad refactor that
 merely makes generated code look tidy is not a substitute for matching the app's architecture.
+
+## When NSH itself is wrong
+
+When an error, a bug or a performance problem comes from NSH rather than from the app, fix NSH and open a pull request
+to [`longbridge/nsh`](https://github.com/longbridge/nsh). NSH maintainers respond to user reports quickly and merge
+well-prepared fixes fast, and a fix on `main` reaches the [nightly build](./installation.md#installing-the-nightly-build)
+the next night. A workaround in the app hides the defect from every other app; a fix upstream removes it for all. This
+applies to people and coding agents alike: an agent that finds an NSH defect should offer to fix it upstream, not only
+work around it.
+
+It is an NSH problem when, with the app following these guides and the documented API:
+
+- the `nsh` CLI, bundler, runtime, engine or a platform backend panics, crashes, hangs or reports an internal error;
+- an element, module or style behaves differently from its documentation or types, or differently across platforms
+  where the docs promise the same behavior;
+- rendering, layout, text, input, focus, scrolling or animation is wrong in a way the app's code does not explain;
+- frames, start-up, memory or package size are slow or large, and `nsh test --trace` or a profile puts the time in NSH,
+  not in the app's code.
+
+A feature the app wants and NSH lacks is not a defect: build it in the app or an [nshm](./nshm.md) ([CONTRIBUTING.md](https://github.com/longbridge/nsh/blob/main/CONTRIBUTING.md),
+"Scope: what NSH accepts"), and open an issue if many apps need it.
+
+Then:
+
+1. **Confirm and reduce.** Search the open issues and pull requests first. Reproduce it in the smallest app or test
+   you can, on the project's NSH version, then on the nightly build or `main`: it may already be fixed.
+2. **Keep the app moving.** If the app cannot wait, add the narrowest workaround, with a comment that names the defect
+   (link the issue or pull request once there is one) so it can be removed later.
+3. **Fix it in an NSH checkout.** Clone `longbridge/nsh` (or your fork) outside the app's directory and branch from
+   `main`. Read its [`AGENTS.md`](https://github.com/longbridge/nsh/blob/main/AGENTS.md), `CONTRIBUTING.md` and the `docs/dev/` page for the area before changing code. Turn the
+   repro into a failing test at the layer that owns the behavior, fix the root cause (not a guard or a retry), and run
+   the checks `AGENTS.md` names for that area. For performance, measure before and after with the same command and
+   keep the numbers.
+4. **Open the pull request.** One fix per pull request, titled `<area>: <What the change does>` as CONTRIBUTING.md
+   describes, with the repro, the root cause, the fix, the tests and the platforms checked in the body. Do not add or
+   change public API as part of a fix. An agent confirms with its user before pushing, since the pull request
+   publishes under the user's GitHub account. If you cannot fix it, open an issue with the minimal repro, versions and
+   platform instead.
+5. **Follow up.** Once a release or the nightly build includes the fix, remove the workaround from the app.
 
 ## Implementation checklist
 

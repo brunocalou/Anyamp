@@ -165,7 +165,7 @@ pub fn format_time(ms: u64) -> String {
 /// A short random id (hex), for playlists and keys.
 pub fn new_id() -> String {
     let mut bytes = [0_u8; 8];
-    let _ = getrandom::getrandom(&mut bytes);
+    let _ = getrandom::fill(&mut bytes);
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 

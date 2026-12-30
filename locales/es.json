@@ -44,6 +44,7 @@
     "no_playlists_yet": "Aún no hay listas."
   },
   "library": {
+    "add_folder": "Agregar carpeta",
     "add_music": "Agregar música",
     "all": "Todo",
     "audio_files": "Archivos de audio",
@@ -51,7 +52,8 @@
     "empty_title": "Aún no hay nada",
     "empty_body": "Agrega canciones y carpetas de esta computadora. Las canciones que guardes de otras fuentes también aparecen aquí.",
     "filter": "Filtrar por título, artista o álbum",
-    "import_title": "Agregar canciones o carpetas",
+    "import_title": "Agregar canciones",
+    "import_folders_title": "Agregar carpetas",
     "imported": "Se agregaron %{count} canciones",
     "count_one": "1 canción",
     "imported_one": "Se agregó 1 canción",
