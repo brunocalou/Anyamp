@@ -19,10 +19,9 @@
 # keeps the default Explorer icon and no installer is made, which need packaging on Windows. Linux
 # is built in a Linux x86_64 container (Docker: scripts/linux/), since nsh builds a Linux runner
 # for the machine it runs on; the first build takes a while, later ones reuse its caches (volumes:
-# the work folder, and Cargo's registry and Git checkouts. NSH's crates are built from that
-# checkout as path crates, which Cargo checks by their files' times: a checkout cloned again
-# each run would build all of NSH, and the app with it, again).
-# ANYAMP_TARGETS="macos windows" limits the platforms.
+# the work folder and Cargo's registry).
+# ANYAMP_TARGETS="macos windows" limits the platforms. ANYAMP_SIGN names the macOS code signing
+# identity (default: "-", ad hoc).
 #
 # Layout in the bucket:
 #   latest.json, latest.json.sig        what apps read (uploaded last, so they never point at
@@ -102,24 +101,26 @@ fi
 rm -rf "$OUT"
 mkdir -p "$OUT/build" "$OUT/publish" "$OUT/previous"
 
-# NSH: the nightly built from the commit Cargo.toml pins NSH's crates at (README, "Run").
-NSH_REV=$(grep -m1 -o 'rev = "[0-9a-f]*"' Cargo.toml | cut -d'"' -f2)
-if [[ -z "$NSH_REV" ]] || ! nsh --version | grep -q "${NSH_REV:0:7}"; then
-  echo "nsh ($(nsh --version)) is not the nightly built from Cargo.toml's rev ${NSH_REV:-?}:" >&2
-  echo "run nsh upgrade nightly, then move every rev in Cargo.toml to its commit" >&2
-  exit 1
-fi
+# NSH: the release of the crates the app builds with (Cargo.lock; README, "Run").
+NSH_VERSION=$(grep -A1 '^name = "nsh-core"$' Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p')
+[[ -n "$NSH_VERSION" ]] || fail "Cargo.lock has no nsh-core"
+# `nsh 0.12.0 (<commit>)`; a nightly says so in the parentheses.
+[[ "$(nsh --version)" == "nsh $NSH_VERSION ("* && "$(nsh --version)" != *nightly* ]] \
+  || fail "$(nsh --version) is not Cargo.lock's NSH, $NSH_VERSION: install that release, or move NSH's crates to the CLI's version"
 
 # Build every platform. nsh names the update archives <name>-<version>-<os>-<arch>.<ext>.
 for target in $TARGETS; do
   echo "==> Building $target"
   mkdir -p "$OUT/build/$target"
   if [[ "$target" == linux ]]; then
-    docker build --quiet --platform linux/amd64 --build-arg NSH_REV="$NSH_REV" -t anyamp-linux-build scripts/linux >/dev/null
+    docker build --quiet --platform linux/amd64 --build-arg NSH_VERSION="$NSH_VERSION" -t anyamp-linux-build scripts/linux >/dev/null
     docker run --rm --platform linux/amd64 \
       -v "$ROOT":/src:ro -v anyamp-linux-work:/work \
-      -v anyamp-linux-cargo:/opt/cargo/registry -v anyamp-linux-git:/opt/cargo/git \
+      -v anyamp-linux-cargo:/opt/cargo/registry \
       -v "$OUT/build/linux":/out anyamp-linux-build
+  elif [[ "$target" == macos ]]; then
+    # Signed ad hoc: nsh makes the update archive only of an app it signs.
+    nsh package --target macos --sign "${ANYAMP_SIGN:--}" -o "$OUT/build/macos"
   else
     nsh package --target "$target" -o "$OUT/build/$target"
   fi

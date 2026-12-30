@@ -325,10 +325,10 @@ fn modern_preview(bytes: &[u8]) -> Option<wsz::Pixels> {
 
 fn shipped_screenshot(bytes: &[u8]) -> Option<wsz::Pixels> {
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).ok()?;
-    let name = zip.file_names().find(|n| {
+    let name = zip.file_names().flatten().find(|n| {
         let l = n.to_ascii_lowercase();
         l.ends_with("screenshot.png") || l.ends_with("screenshot.jpg") || l.ends_with("screenshot.bmp")
-    })?.to_owned();
+    })?.into_owned();
     let mut data = Vec::new();
     std::io::Read::read_to_end(&mut zip.by_name(&name).ok()?, &mut data).ok()?;
     let img = image::load_from_memory(&data).ok()?.to_rgba8();
@@ -568,14 +568,14 @@ pub async fn reload() {
 
 #[cfg(not(target_arch = "wasm32"))]
 async fn pick() -> Vec<(String, Vec<u8>)> {
-    use nsh_core::file_dialog::{FileFilter, OpenDialog};
-    let mut dialog = OpenDialog::files();
-    dialog.multiple = true;
-    dialog.title = Some(t!("skins.pick_title"));
-    dialog.filters = vec![FileFilter::new(t!("skins.file_kind"), ["wsz", "zip", "wal"])];
-    let paths = match pick_paths(dialog).await {
-        Ok(Some(paths)) => paths,
-        Ok(None) => return Vec::new(),
+    use nsh_core::file_dialog::FileFilter;
+    let picked = file_dialog()
+        .title(t!("skins.pick_title"))
+        .filter(FileFilter::new(t!("skins.file_kind"), ["wsz", "zip", "wal"]))
+        .open_files()
+        .await;
+    let paths = match picked {
+        Ok(paths) => paths,
         Err(e) => {
             toast::error(e);
             return Vec::new();

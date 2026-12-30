@@ -8,37 +8,37 @@ description = "Anyamp: a music player for local files and any provider through p
 
 [workspace]
 
-# NSH's crates come from its nightly build of `main` (the commit the nightly
-# `nsh` CLI is built from, which must match: `nsh upgrade nightly`, then
-# move every `rev` below to the commit `nsh --version` shows). Back on a
-# release: `nsh upgrade stable` and `version = "<x.y.z>"` in their place.
+# NSH's crates and the `nsh` CLI are one release and must match: `nsh upgrade
+# stable`, then move every NSH `version` below to the one `nsh --version`
+# shows.
 [dependencies]
 # `updater`: checking for, downloading and installing new versions
 # (`nsh.json` "updater"), with NSH's own prompt.
-nsh-core = { git = "https://github.com/longbridge/nsh", rev = "c8a0a34ff6a2cc216d7a710d42d47fcb5d260c1e", features = ["updater"] }
-nsh-base = { git = "https://github.com/longbridge/nsh", rev = "c8a0a34ff6a2cc216d7a710d42d47fcb5d260c1e" }
+nsh-core = { version = "0.12.0", features = ["updater"] }
+nsh-base = "0.12.0"
 env_logger = "0.11"
 log = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Winamp skins: `.wsz` archives of BMP sprite sheets.
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 image = { version = "0.25", default-features = false, features = ["bmp", "png", "jpeg", "webp"] }
 # OAuth (PKCE) and secrets.
-sha2 = "0.10"
-base64 = "0.22"
-getrandom = { version = "0.2", features = ["js"] }
+sha2 = "0.11"
+base64 = "0.23"
+getrandom = { version = "0.4", features = ["wasm_js"] }
 urlencoding = "2"
 # Tags of local files.
-lofty = "0.22"
+lofty = "0.26"
 chrono = { version = "0.4", default-features = false, features = ["clock", "wasmbind"] }
 
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # The platform's secure store: Keychain on macOS, Credential Manager on
 # Windows, the Secret Service on Linux.
+keyring = "4"
 # The audio engine on the desktops: decoding, then the equalizer, balance
 # and analysis before the output device.
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-symphonia = { version = "0.5", features = ["all"] }
+symphonia = { version = "0.6", features = ["all"] }
 # 0.18 and later take the same `windows` crate as NSH's GPU stack (wgpu):
 # an older one pins its own, and Cargo then gives wgpu's allocator that one.
 cpal = "0.18"
@@ -49,8 +49,7 @@ cpal = "0.18"
 # (Windows, Linux): `fetch` and remote images; `sound` (Linux) and `media`
 # (Windows): the radio's streams.
 [target.'cfg(target_os = "macos")'.dependencies]
-nsh-platform-macos = { git = "https://github.com/longbridge/nsh", rev = "c8a0a34ff6a2cc216d7a710d42d47fcb5d260c1e", default-features = false, features = ["shader", "editor", "emoji-picker", "highlight", "math", "plot", "rich-editor", "term", "svg", "updater"] }
-keyring = { version = "3", features = ["apple-native"] }
+nsh-platform-macos = { version = "0.12.0", default-features = false, features = ["shader", "editor", "emoji-picker", "highlight", "math", "plot", "rich-editor", "term", "svg", "updater"] }
 # Media keys and the system's Now Playing: MPRemoteCommandCenter.
 objc2 = "0.6"
 block2 = "0.6"
@@ -65,8 +64,7 @@ objc2-core-foundation = { version = "0.3", features = ["CFString", "CFDictionary
 [target.'cfg(target_os = "linux")'.dependencies]
 # `webview`: WebKitGTK's web views (the providers' pages), which NSH leaves
 # out unless asked.
-nsh-platform-linux = { git = "https://github.com/longbridge/nsh", rev = "c8a0a34ff6a2cc216d7a710d42d47fcb5d260c1e", default-features = false, features = ["shader", "editor", "emoji-picker", "highlight", "math", "plot", "rich-editor", "term", "svg", "updater", "net", "sound", "webview"] }
-keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
+nsh-platform-linux = { version = "0.12.0", default-features = false, features = ["shader", "editor", "emoji-picker", "highlight", "math", "plot", "rich-editor", "term", "svg", "updater", "net", "sound", "webview"] }
 # Content filters (the ad and tracker blocker) on the web views.
 webkit6 = "0.6"
 
@@ -76,8 +74,7 @@ webkit6 = "0.6"
 # supported". `webview`: WebView2, the providers' pages. NSH's packager
 # leaves both out of the runner unless the app's crate turns them on here
 # (its runners take the features the app's crates turn on).
-nsh-platform-windows = { git = "https://github.com/longbridge/nsh", rev = "c8a0a34ff6a2cc216d7a710d42d47fcb5d260c1e", default-features = false, features = ["shader", "editor", "emoji-picker", "highlight", "math", "plot", "rich-editor", "term", "svg", "updater", "net", "webview", "media"] }
-keyring = { version = "3", features = ["windows-native"] }
+nsh-platform-windows = { version = "0.12.0", default-features = false, features = ["shader", "editor", "emoji-picker", "highlight", "math", "plot", "rich-editor", "term", "svg", "updater", "net", "webview", "media"] }
 
 # The web: WebCrypto (a non-extractable key in IndexedDB) for secrets,
 # IndexedDB for skins and songs, blob URLs for playback.
@@ -88,5 +85,5 @@ js-sys = "0.3"
 web-sys = { version = "0.3", features = ["Window", "Url", "Blob", "BlobPropertyBag", "Location", "History", "Storage"] }
 
 [dev-dependencies]
-nsh-engine = { git = "https://github.com/longbridge/nsh", rev = "c8a0a34ff6a2cc216d7a710d42d47fcb5d260c1e" }
-nsh-testing = { git = "https://github.com/longbridge/nsh", rev = "c8a0a34ff6a2cc216d7a710d42d47fcb5d260c1e", features = ["live"] }
+nsh-engine = "0.12.0"
+nsh-testing = { version = "0.12.0", features = ["live"] }

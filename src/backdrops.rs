@@ -123,7 +123,7 @@ pub async fn choose() -> Option<String> {
     };
     let ext = file.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_else(|| "png".into());
     let mut random = [0u8; 6];
-    let _ = getrandom::getrandom(&mut random);
+    let _ = getrandom::fill(&mut random);
     let name = format!("{}.{ext}", random.iter().map(|b| format!("{b:02x}")).collect::<String>());
     if let Err(e) = blobs::put(KIND, &name, bytes).await {
         toast::error(e);
@@ -161,13 +161,14 @@ pub async fn prune() {
 
 #[cfg(not(target_arch = "wasm32"))]
 async fn pick() -> Option<(String, Vec<u8>)> {
-    use nsh_core::file_dialog::{FileFilter, OpenDialog};
-    let mut dialog = OpenDialog::files();
-    dialog.title = Some(t!("themes.image_pick"));
-    dialog.filters = vec![FileFilter::new(t!("themes.image_kind"), EXTENSIONS)];
-    let path = match pick_paths(dialog).await {
-        Ok(Some(paths)) => paths.into_iter().next()?,
-        Ok(None) => return None,
+    use nsh_core::file_dialog::FileFilter;
+    let picked = file_dialog()
+        .title(t!("themes.image_pick"))
+        .filter(FileFilter::new(t!("themes.image_kind"), EXTENSIONS))
+        .open_file()
+        .await;
+    let path = match picked {
+        Ok(path) => path?,
         Err(e) => {
             toast::error(e);
             return None;

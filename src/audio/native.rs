@@ -22,13 +22,11 @@ use std::{
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use symphonia::core::{
-    audio::SampleBuffer,
-    codecs::{CODEC_TYPE_NULL, DecoderOptions},
+    codecs::audio::AudioDecoderOptions,
     errors::Error as SymphoniaError,
-    formats::{FormatOptions, SeekMode, SeekTo},
+    formats::{FormatOptions, SeekMode, SeekTo, Track, TrackType, probe::Hint},
     io::MediaSourceStream,
     meta::MetadataOptions,
-    probe::Hint,
     units::Time,
 };
 
@@ -315,6 +313,22 @@ pub fn waveform(points: usize) -> Vec<f32> {
     (0..points).map(|i| s[i * s.len() / points]).collect()
 }
 
+/// `track`'s length, where its container says it.
+fn duration_ms(track: &Track, rate: u32) -> Option<u64> {
+    let length = track.duration.zip(track.time_base).and_then(|(d, tb)| tb.calc_duration(d));
+    match (length, track.num_frames) {
+        (Some(t), _) => u64::try_from(t.as_millis()).ok(),
+        (None, Some(frames)) => Some(frames * 1000 / rate as u64),
+        (None, None) => None,
+    }
+}
+
+/// How many frames of a file at `rate` go before `time` (none before its
+/// start: an encoder's delay puts the first ones there).
+fn frames_at(time: Time, rate: u32) -> u64 {
+    (time.as_nanos().max(0) * rate as i128 / 1_000_000_000) as u64
+}
+
 fn decode(path: &str, shared: &Shared) -> Result<(), String> {
     let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
     let size = file.metadata().map(|m| m.len()).unwrap_or(0);
@@ -323,22 +337,14 @@ fn decode(path: &str, shared: &Shared) -> Result<(), String> {
     if let Some(ext) = path.rsplit('.').next() {
         hint.with_extension(ext);
     }
-    let probed = symphonia::default::get_probe()
-        .format(&hint, stream, &FormatOptions { enable_gapless: true, ..Default::default() }, &MetadataOptions::default())
+    let mut format = symphonia::default::get_probe()
+        .probe(&hint, stream, FormatOptions::default(), MetadataOptions::default())
         .map_err(|e| e.to_string())?;
-    let mut format = probed.format;
-    let track = format
-        .tracks()
-        .iter()
-        .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)
-        .ok_or("no audio track")?
-        .clone();
-    let params = &track.codec_params;
+    let track = format.first_track_known_codec(TrackType::Audio).ok_or("no audio track")?.clone();
+    let params = track.codec_params.as_ref().and_then(|p| p.audio()).ok_or("no audio track")?;
     let rate = params.sample_rate.ok_or("unknown sample rate")?;
-    let channels = params.channels.map(|c| c.count()).unwrap_or(2) as u32;
-    if let (Some(frames), Some(tb)) = (params.n_frames, params.time_base) {
-        let t = tb.calc_time(frames);
-        let ms = t.seconds * 1000 + (t.frac * 1000.0) as u64;
+    let channels = params.channels.as_ref().map(|c| c.count()).unwrap_or(2) as u32;
+    if let Some(ms) = duration_ms(&track, rate) {
         shared.duration_ms.store(ms, Ordering::SeqCst);
         if ms > 0 {
             shared.kbps.store((size * 8 / ms) as u32, Ordering::SeqCst);
@@ -347,20 +353,22 @@ fn decode(path: &str, shared: &Shared) -> Result<(), String> {
     shared.channels.store(channels, Ordering::SeqCst);
     shared.rate.store(rate, Ordering::SeqCst);
     let mut decoder = symphonia::default::get_codecs()
-        .make(params, &DecoderOptions::default())
+        .make_audio_decoder(params, &AudioDecoderOptions::default())
         .map_err(|e| e.to_string())?;
-    let mut buffer: Option<SampleBuffer<f32>> = None;
+    let mut samples: Vec<f32> = Vec::new();
     loop {
         if shared.stop.load(Ordering::SeqCst) {
             return Ok(());
         }
         if let Some(ms) = shared.seek.lock().unwrap().take() {
-            let time = Time { seconds: ms / 1000, frac: (ms % 1000) as f64 / 1000.0 };
+            let time = Time::from_millis_u64(ms);
             match format.seek(SeekMode::Accurate, SeekTo::Time { time, track_id: Some(track.id) }) {
                 Ok(seeked) => {
                     decoder.reset();
                     shared.queue.lock().unwrap().clear();
-                    let frames = params.time_base.map_or(ms * rate as u64 / 1000, |_| seeked.actual_ts);
+                    // Where the seek landed, in the track's time base.
+                    let landed = track.time_base.and_then(|tb| tb.calc_time(seeked.actual_ts)).unwrap_or(time);
+                    let frames = frames_at(landed, rate);
                     shared.played.store(frames, Ordering::SeqCst);
                     shared.decoded_all.store(false, Ordering::SeqCst);
                 }
@@ -373,8 +381,8 @@ fn decode(path: &str, shared: &Shared) -> Result<(), String> {
             continue;
         }
         let packet = match format.next_packet() {
-            Ok(p) => p,
-            Err(SymphoniaError::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
+            Ok(Some(p)) => p,
+            Ok(None) => {
                 shared.decoded_all.store(true, Ordering::SeqCst);
                 continue;
             }
@@ -388,7 +396,7 @@ fn decode(path: &str, shared: &Shared) -> Result<(), String> {
                 continue;
             }
         };
-        if packet.track_id() != track.id {
+        if packet.track_id != track.id {
             continue;
         }
         let decoded = match decoder.decode(&packet) {
@@ -396,15 +404,10 @@ fn decode(path: &str, shared: &Shared) -> Result<(), String> {
             Err(SymphoniaError::DecodeError(_)) => continue,
             Err(e) => return Err(e.to_string()),
         };
-        let spec = *decoded.spec();
-        let buf = buffer.get_or_insert_with(|| SampleBuffer::new(decoded.capacity() as u64, spec));
-        if buf.capacity() < decoded.capacity() {
-            *buf = SampleBuffer::new(decoded.capacity() as u64, spec);
-        }
-        buf.copy_interleaved_ref(decoded);
-        let n = spec.channels.count().max(1);
+        let n = decoded.num_planes().max(1);
+        decoded.copy_to_vec_interleaved(&mut samples);
         let mut queue = shared.queue.lock().unwrap();
-        for frame in buf.samples().chunks(n) {
+        for frame in samples.chunks_exact(n) {
             let (l, r) = match n {
                 1 => (frame[0], frame[0]),
                 _ => (frame[0], frame[1]),

@@ -1,8 +1,10 @@
-//! A horizontal slider for seeking and volume: press anywhere to jump, drag
-//! the thumb to scrub. The drag runs natively (an animated value the pan
-//! moves), so the thumb follows the pointer in the same frame; the value is
-//! committed when the drag ends.
+//! A horizontal slider for seeking and volume, NSH's `Slider` in the app's
+//! look: press anywhere to jump, drag the thumb to scrub (it follows the
+//! pointer in the same frame), or move it by the keyboard and screen
+//! readers (arrows a hundredth, Page Up / Down a tenth, Home, End). The
+//! value is committed when the change ends.
 
+use nsh_base::{SliderValue, slider as base_slider};
 use nsh_core::prelude::*;
 
 use super::{motion, tokens};
@@ -12,90 +14,42 @@ pub fn slider(
     value: impl Fn() -> f32 + Copy + 'static,
     label: impl Into<SharedString>,
     on_commit: impl Fn(f32) + Copy + 'static,
-) -> View {
-    let width = signal(0.0_f32);
+) -> impl IntoElement {
     let label: SharedString = label.into();
-    view()
-        .h(px(20.0))
-        .justify_center()
+    // What a held key has moved it to: the value stays the app's until the
+    // key comes up (a drag's moves the slider shows by itself).
+    let moving = signal(None::<f64>);
+    base_slider()
         .flex_1()
         .min_w(px(40.0))
-        .on_layout(move |b: &Bounds<Points>| width.set(b.size.width.0.round()))
-        .child(dynamic(move || {
-            let w = width.get();
-            let label = label.clone();
-            untracked(move || track(w, value, label, on_commit).into_element())
-        }))
-}
-
-fn track(w: f32, value: impl Fn() -> f32 + Copy + 'static, label: SharedString, on_commit: impl Fn(f32) + Copy + 'static) -> View {
-    let w = w.max(1.0);
-    let pos = animated_value(untracked(value) * w);
-    let dragging = signal(false);
-    // Follows the value while nobody drags.
-    effect(move || {
-        let v = value().clamp(0.0, 1.0);
-        if !dragging.get_untracked() {
-            pos.set(v * w);
-        }
-    });
-    let clamped = pos.interpolate(&[0.0, w], &[0.0, w]);
-    view()
-        .h(px(20.0))
-        .justify_center()
-        .cursor_pointer()
-        .group()
-        .role(AccessibilityRole::Adjustable)
-        .label(label)
-        .on_press(move |e: &PressEvent| on_commit((e.position.x.0 / w).clamp(0.0, 1.0)))
-        .pan_values(Some(&pos), None)
-        .on_pan_start(move |_: &PanEvent| dragging.set(true))
-        .on_pan_end(move |e: &PanEvent| {
-            let v = (e.value_x.unwrap_or(0.0) / w).clamp(0.0, 1.0);
-            pos.set(v * w);
-            dragging.set(false);
-            on_commit(v);
+        .min(0.0)
+        .max(100.0)
+        // Any value: a track's seconds are finer than hundredths.
+        .step(0.0)
+        .value(move || Some(SliderValue::Single(moving.get().unwrap_or_else(|| f64::from(value().clamp(0.0, 1.0)) * 100.0))))
+        .accessibility_label(label)
+        .on_change(move |v: &SliderValue| moving.set(Some(v.end())))
+        .on_change_end(move |v: &SliderValue| {
+            on_commit((v.end() / 100.0) as f32);
+            moving.set(None);
         })
-        .child(
-            view()
-                .h(px(4.0))
-                .rounded_full()
-                .bg(move || tokens::muted())
-                .overflow_hidden()
-                .child(
-                    // The fill: a full-width bar slid left by what is left.
-                    view()
-                        .h_full()
-                        .w(px(w))
-                        .rounded_full()
-                        .bg_linear_to_r()
-                        .gradient_from(move || tokens::brand_from())
-                        .gradient_to(move || tokens::brand_to())
-                        .bind_translate_x(&clamped.sub(w)),
-                ),
-        )
-        .child(
-            view()
-                .absolute()
-                .left(px(-6.0))
-                .size(px(12.0))
+        .track_style(|s| s.h(px(20.0)).justify_center().cursor_pointer())
+        .indicator_style(|s| s.h(px(4.0)).rounded_full().bg(move || tokens::muted()))
+        .range_style(|s| {
+            s.rounded_full()
+                .bg_linear_to_r()
+                .gradient_from(move || tokens::brand_from())
+                .gradient_to(move || tokens::brand_to())
+        })
+        .thumb_style(|s| {
+            s.size(px(12.0))
                 .rounded_full()
                 .bg(move || tokens::foreground())
                 .shadow_md()
-                .bind_translate_x(&clamped)
-                .child(
-                    view()
-                        .size_full()
-                        .rounded_full()
-                        .opacity(0.0)
-                        .transition_opacity()
-                        .duration(motion::FAST)
-                        .group_hover(|s| s.opacity(1.0)),
-                )
                 .opacity(0.0)
                 .transition_opacity()
                 .duration(motion::FAST)
                 .group_hover(|s| s.opacity(1.0))
-                .style_when(dragging, |s| s.opacity(1.0)),
-        )
+        })
+        .thumb_class("data-dragging:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring")
 }

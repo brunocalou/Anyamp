@@ -285,7 +285,8 @@ fn files(bytes: &[u8]) -> Result<HashMap<String, Vec<u8>>, SkinError> {
         if file.is_dir() || file.size() > 8 << 20 {
             continue;
         }
-        let name = file.name().rsplit(['/', '\\']).next().unwrap_or_default().to_ascii_lowercase();
+        let Ok(name) = file.name() else { continue };
+        let name = name.rsplit(['/', '\\']).next().unwrap_or_default().to_ascii_lowercase();
         if name.is_empty() {
             continue;
         }

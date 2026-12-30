@@ -6,7 +6,7 @@ use nsh_core::prelude::*;
 
 use super::{tracks::{Context, Selection, select_button, track_list}, with_list};
 use crate::{
-    library,
+    library::{self, Import},
     model::Track,
     plugins, radio,
     ui::{
@@ -17,10 +17,20 @@ use crate::{
     },
 };
 
-/// Asks for local music and adds it.
+/// Asks for local songs and adds them.
 pub fn import() {
-    spawn(async {
-        match library::import_local().await {
+    ask(Import::Files);
+}
+
+/// Asks for local folders and adds the songs in them.
+#[cfg(not(target_arch = "wasm32"))]
+fn import_folders() {
+    ask(Import::Folders);
+}
+
+fn ask(what: Import) {
+    spawn(async move {
+        match library::import_local(what).await {
             Ok(0) => {}
             Ok(n) => toast::success(crate::ui::counted("library.imported", n)),
             Err(e) => toast::error(e),
@@ -95,6 +105,8 @@ pub fn page() -> impl IntoElement {
             Some(Box::new(move || crate::ui::counted("library.count", total.get()))),
             vec![
                 select_button(selection).into_element(),
+                #[cfg(not(target_arch = "wasm32"))]
+                button(t!("library.add_folder"), Some(Icon::Folder), Variant::Secondary, Size::Md, import_folders).into_element(),
                 button(t!("library.add_music"), Some(Icon::Plus), Variant::Brand, Size::Md, import).into_element(),
             ],
         ))

@@ -628,7 +628,7 @@ fn run(c: Command) {
 
 fn eject() {
     crate::ui::root::spawn_task(async {
-        match library::import_local_tracks().await {
+        match library::import_local_tracks(library::Import::Files).await {
             Ok((_, tracks)) if !tracks.is_empty() => player::play_list(tracks, 0),
             Ok(_) => {}
             Err(e) => toast::error(e),

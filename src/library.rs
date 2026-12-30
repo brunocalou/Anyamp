@@ -321,21 +321,39 @@ fn title_of(name: &str) -> String {
     base.rsplit_once('.').map_or(base, |(stem, _)| stem).replace('_', " ")
 }
 
-/// Asks for songs and adds them; how many were new.
-pub async fn import_local() -> Result<usize, String> {
-    import_local_tracks().await.map(|(added, _)| added)
+/// What the user is asked for: the systems' dialogs pick one or the other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Import {
+    /// Songs.
+    Files,
+    /// Folders, with every song in them. The browser's picker has none: it
+    /// asks for songs.
+    Folders,
 }
 
-/// Asks for files and folders, adds the songs in them; how many were new,
-/// and every song picked.
+/// Asks for songs, or folders of them, and adds them; how many were new.
+pub async fn import_local(what: Import) -> Result<usize, String> {
+    import_local_tracks(what).await.map(|(added, _)| added)
+}
+
+/// Asks for songs, or folders of them, and adds the songs; how many were
+/// new, and every song picked.
 #[cfg(not(target_arch = "wasm32"))]
-pub async fn import_local_tracks() -> Result<(usize, Vec<Track>), String> {
-    use nsh_core::file_dialog::{FileFilter, OpenDialog};
-    let mut dialog = OpenDialog::files_and_folders();
-    dialog.multiple = true;
-    dialog.title = Some(t!("library.import_title"));
-    dialog.filters = vec![FileFilter::new(t!("library.audio_files"), media_extensions())];
-    let Some(paths) = pick_paths(dialog).await? else { return Ok((0, Vec::new())) };
+pub async fn import_local_tracks(what: Import) -> Result<(usize, Vec<Track>), String> {
+    use nsh_core::file_dialog::FileFilter;
+    let paths = match what {
+        Import::Files => {
+            file_dialog()
+                .title(t!("library.import_title"))
+                .filter(FileFilter::new(t!("library.audio_files"), media_extensions()))
+                .open_files()
+                .await?
+        }
+        Import::Folders => file_dialog().title(t!("library.import_folders_title")).open_folders().await?,
+    };
+    if paths.is_empty() {
+        return Ok((0, Vec::new()));
+    }
     let covers = crate::blobs::folder("Covers");
     let tracks = blocking(move || scan(paths, covers)).await.map_err(|e| e.to_string())?;
     Ok((add_tracks(tracks.clone()), tracks))
@@ -396,7 +414,7 @@ pub(crate) fn track_from_file(path: &std::path::Path, now: u64, covers: Option<&
 /// Asks for songs and copies them into the browser; how many were new,
 /// and every song picked.
 #[cfg(target_arch = "wasm32")]
-pub async fn import_local_tracks() -> Result<(usize, Vec<Track>), String> {
+pub async fn import_local_tracks(_what: Import) -> Result<(usize, Vec<Track>), String> {
     use nsh_core::{file_dialog::FileFilter, picker::FilePickRequest};
     let request = FilePickRequest::new(true, 500)
         .filter(FileFilter::new(t!("library.audio_files"), media_extensions()));

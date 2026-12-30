@@ -112,12 +112,11 @@ fn save_changes(palette: Palette) {
 /// Asks, then deletes saved theme `theme`. In use, its look stays as the
 /// user's own theme.
 fn confirm_delete(theme: Saved) {
-    dialog::confirm(dialog::Confirm {
-        title: t!("themes.delete_title", name = theme.name.clone()),
-        body: t!("themes.delete_body"),
-        action: t!("common.delete"),
-        destructive: true,
-        on_confirm: std::rc::Rc::new(move || {
+    dialog::ask_destructive(
+        t!("themes.delete_title", name = theme.name.clone()),
+        t!("themes.delete_body"),
+        t!("common.delete"),
+        move || {
             settings::update(|s| {
                 s.saved_themes.retain(|t| t.id != theme.id);
                 if s.color_theme == theme.id {
@@ -130,8 +129,8 @@ fn confirm_delete(theme: Saved) {
             });
             root::spawn_task(backdrops::prune());
             toast::info(t!("themes.deleted", name = theme.name.clone()));
-        }),
-    });
+        },
+    );
 }
 
 pub fn section() -> impl IntoElement {

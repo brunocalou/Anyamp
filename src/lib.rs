@@ -36,6 +36,10 @@ mod windows;
 
 use nsh_core::prelude::*;
 
+#[doc(hidden)]
+#[cfg(not(target_arch = "wasm32"))]
+pub use windows::keep_process;
+
 /// The app's UI set (`nsh.json` `"rust"`).
 #[native_module("anyamp/native")]
 fn native(registry: &mut Registry) {
@@ -73,7 +77,6 @@ pub fn App() -> impl IntoElement {
             .child(shell::localized())
             .child(player::host())
             .child(plugins::webapp::host())
-            .child(ui::dialog::host())
             .child(ui::toast::host())
     })
 }

@@ -43,7 +43,7 @@ impl Archive {
             if file.is_dir() || file.size() > 32 << 20 {
                 continue;
             }
-            let name = normalize(file.name());
+            let Ok(name) = file.name().map(|n| normalize(&n)) else { continue };
             let mut data = Vec::with_capacity(file.size() as usize);
             if file.read_to_end(&mut data).is_ok() {
                 files.insert(name, data);

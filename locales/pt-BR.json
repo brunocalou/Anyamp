@@ -44,6 +44,7 @@
     "no_playlists_yet": "Nenhuma playlist ainda."
   },
   "library": {
+    "add_folder": "Adicionar pasta",
     "add_music": "Adicionar músicas",
     "all": "Todas",
     "audio_files": "Arquivos de áudio",
@@ -51,7 +52,8 @@
     "empty_title": "Nada aqui ainda",
     "empty_body": "Adicione músicas e pastas deste computador. As faixas que você salvar de outras fontes também aparecem aqui.",
     "filter": "Filtrar por título, artista ou álbum",
-    "import_title": "Adicionar músicas ou pastas",
+    "import_title": "Adicionar músicas",
+    "import_folders_title": "Adicionar pastas",
     "imported": "%{count} faixas adicionadas",
     "count_one": "1 faixa",
     "imported_one": "1 faixa adicionada",

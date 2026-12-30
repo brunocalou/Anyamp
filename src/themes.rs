@@ -176,7 +176,7 @@ impl Palette {
     /// sweep a third of the wheel wide), saturated enough to be a choice.
     pub fn surprise() -> Palette {
         let mut bytes = [0u8; 8];
-        let _ = getrandom::getrandom(&mut bytes);
+        let _ = getrandom::fill(&mut bytes);
         let r = |i: usize| bytes[i] as f32 / 255.0;
         let hue = r(0);
         let (a, b) = if r(1) < 0.5 { (-0.09, 0.09) } else { (0.12, 0.26) };
@@ -346,7 +346,7 @@ pub struct Saved {
 impl Saved {
     pub fn new(name: String, palette: Palette) -> Saved {
         let mut bytes = [0u8; 6];
-        let _ = getrandom::getrandom(&mut bytes);
+        let _ = getrandom::fill(&mut bytes);
         let id = format!("saved-{}", bytes.iter().map(|b| format!("{b:02x}")).collect::<String>());
         Saved { id, name, palette }
     }

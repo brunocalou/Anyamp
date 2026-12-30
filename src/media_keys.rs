@@ -3,11 +3,15 @@
 //! Playing through `MPRemoteCommandCenter`: Anyamp registers its commands
 //! there and keeps `MPNowPlayingInfoCenter` told of the track and where it
 //! is, which also fills Control Center's player. On the web the Media
-//! Session API does the same in the browser.
+//! Session API does the same in the browser. There the system calls the
+//! handlers on its own thread; they queue the command and the engine
+//! thread carries it out.
 //!
-//! The system calls the handlers on its own thread; they queue the command
-//! and the engine thread carries it out.
+//! Windows (its media controls) and Linux (MPRIS) go through NSH's media
+//! session, which has play, pause and stop. It has no next, previous,
+//! position or seeking, which is why macOS and the web keep their own.
 
+#[cfg(any(target_os = "macos", target_arch = "wasm32"))]
 use std::{collections::VecDeque, sync::Mutex, time::Duration};
 
 use nsh_core::prelude::*;
@@ -16,6 +20,7 @@ use crate::player::{self, Status};
 
 /// A command from the keys or the system's player.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(not(any(target_os = "macos", target_arch = "wasm32")), allow(dead_code))]
 enum Command {
     Play,
     Pause,
@@ -29,8 +34,10 @@ enum Command {
     Seek(f64),
 }
 
+#[cfg(any(target_os = "macos", target_arch = "wasm32"))]
 static QUEUE: Mutex<VecDeque<Command>> = Mutex::new(VecDeque::new());
 
+#[cfg(any(target_os = "macos", target_arch = "wasm32"))]
 fn push(command: Command) {
     if let Ok(mut q) = QUEUE.lock() {
         q.push_back(command);
@@ -64,6 +71,7 @@ struct NowPlaying {
 /// Registers the commands, and keeps the system told of what plays.
 pub fn init() {
     platform::register();
+    #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
     set_interval(Duration::from_millis(100), || {
         #[cfg(target_arch = "wasm32")]
         platform::take().into_iter().for_each(push);
@@ -230,9 +238,34 @@ mod platform {
 
 #[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
 mod platform {
-    use super::NowPlaying;
+    use nsh_core::{
+        media_session::{MediaMetadata, MediaSessionAction, MediaSessionPlaybackState},
+        prelude::{set_media_action_handler, set_media_metadata, set_media_playback_state},
+    };
 
-    pub fn register() {}
+    use super::{Command, NowPlaying, apply};
 
-    pub fn publish(_now: NowPlaying) {}
+    /// The handlers last as long as the app's root, which registers them.
+    pub fn register() {
+        set_media_action_handler(MediaSessionAction::Play, || apply(Command::Play));
+        set_media_action_handler(MediaSessionAction::Pause, || apply(Command::Pause));
+        set_media_action_handler(MediaSessionAction::Stop, || apply(Command::Stop));
+    }
+
+    pub fn publish(now: NowPlaying) {
+        if now.stopped {
+            set_media_metadata(None);
+            set_media_playback_state(MediaSessionPlaybackState::None);
+            return;
+        }
+        let mut metadata = MediaMetadata::new(now.title);
+        if !now.artist.is_empty() {
+            metadata = metadata.artist(now.artist);
+        }
+        if !now.album.is_empty() {
+            metadata = metadata.album(now.album);
+        }
+        set_media_metadata(metadata);
+        set_media_playback_state(if now.playing { MediaSessionPlaybackState::Playing } else { MediaSessionPlaybackState::Paused });
+    }
 }

@@ -200,10 +200,24 @@ pub fn init() {
     }
 }
 
+/// Whether the process is the app's to end (see [`keep_process`]).
+#[cfg(not(target_arch = "wasm32"))]
+static ENDS_PROCESS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// The process outlives the app: headless tests quit many apps in one,
+/// which [`force_exit_soon`] would end (with success) at the first.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn keep_process() {
+    ENDS_PROCESS.store(false, std::sync::atomic::Ordering::SeqCst);
+}
+
 /// Ends the process in a few seconds, from a thread of its own, unless it
 /// ended by then: what stopping the app waits for is cut short.
 #[cfg(not(target_arch = "wasm32"))]
 fn force_exit_soon() {
+    if !ENDS_PROCESS.load(std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
     static STARTED: std::sync::Once = std::sync::Once::new();
     STARTED.call_once(|| {
         std::thread::spawn(|| {

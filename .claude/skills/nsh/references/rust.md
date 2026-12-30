@@ -9,7 +9,7 @@ a whole app in Rust. A whole Rust app is native code, no JavaScript VM ships wit
 - [rust-recipe.md](rust-recipe.md): a complete app (store, pages, list, dialog, tests).
 
 Start with the bundled [rust-recipe.md](rust-recipe.md) for a complete app. For a specific
-component, use [rust-ui.md](rust-ui.md) and `https://nsh.dev/elements/{name}.md`,
+component, use [rust-ui.md](rust-ui.md) and `https://nsh.dev/elements/{kebab-case-name}.md`,
 then confirm the API against the project’s resolved crate source. In an NSH checkout,
 `examples/gallery-rs/native/src` and `crates/nsh-base/tests/base` provide more compiled uses.
 
@@ -355,7 +355,8 @@ fn Totals() -> impl IntoElement {
 - `effect` is for leaving the graph: saving, logging, calling a platform service, starting a task. **Do not use it to
   copy one signal into another**; that is a `computed`. An effect writing a signal it reads will loop.
 - `cleanup(|| ..)` inside an effect runs before the effect's next run and when its owner goes. In a body, it runs when
-  the component goes.
+  the component goes. It still reads and writes the signals made there: they go after it. A write to
+  one of them there updates no `computed` and wakes nothing.
 
 ### dynamic, when, each
 
@@ -402,7 +403,7 @@ fn Regions() -> impl IntoElement {
 | A style on a signal | `.style_when(cond, \|s\| ..)` or a bound setter | `when` around two copies of the element |
 | Hide without disposing state | `.style_when(cond, \|s\| s.hidden())` | `when`, which disposes it |
 | A short list that changes | `each(items, key, row)` | `dynamic` plus `.map`, which remakes every row |
-| A long or unbounded list | `virtual_list` ([rust-ui.md](rust-ui.md#lists-and-virtualized-data)) | `each` in a `scroll` |
+| A long or unbounded list | `list` ([rust-ui.md](rust-ui.md#lists-and-virtualized-data)) | `each` in a `scroll` |
 | Choice among several shapes | `dynamic` | |
 
 `dynamic` disposes everything it made on each run, signals and scroll offsets included. Read only what selects the
@@ -426,7 +427,7 @@ fn Grid() -> impl IntoElement {
 }
 ```
 
-Return the concrete type (`View`, `VirtualList`) from a helper that a caller might key: `.key` is not on
+Return the concrete type (`View`, `List`) from a helper that a caller might key: `.key` is not on
 `impl IntoElement`.
 
 ### Keys and identity
@@ -439,7 +440,7 @@ Return the concrete type (`View`, `VirtualList`) from a helper that a caller mig
 - `.key(..)` on an element identifies it among the siblings of a region. A new key forces a new element and new state,
   which is how to reset something on purpose (`cards-{columns}` above drops the old state).
 - Give each `nav_page` a key, its route, so the pages below keep their state.
-- `virtual_list` needs `.keys(move || ..)` when rows are inserted or removed anywhere but the end.
+- `list` needs `.keys(move || ..)` when rows are inserted or removed anywhere but the end.
 
 ## Owning state
 
@@ -783,17 +784,20 @@ Create the directory before writing.
 Do not guess these APIs; read the doc first.
 
 - Title bars and window functions: `website/docs/rust.md`, "Desktop title bars", and `website/modules/nsh-desktop.md`.
-- File dialogs and paths (`pick_paths`, `pick_save_path`, `open_path`, `reveal_path`, `move_to_trash`):
+- File dialogs and paths (`file_dialog()` / `FileDialog`, `open_path`, `reveal_path`, `move_to_trash`):
   `website/docs/rust.md`, "Files and folders". They answer an error on iOS, Android and the web.
 - Exporting components, modules and classes to TSX: `website/docs/rust.md`, "Extending a Rust app with TSX", and
   `examples/rust-exports`.
+- Shipping your own Windows executable (`src/main.rs` calling `nsh_platform_windows::run_app`):
+  `website/docs/windows.md`, "Using your own Rust executable" (manifest and resources, `std::process::exit` cleanup in
+  `on_app_quit`, `--nsh-unregister`).
 
 ## Before finishing
 
 - A `text(..)` or setter with a value that should change: is it a closure?
 - A `.when(..)` or `.child(option)` on something that changes: should it be `when(..)` or `.style_when(..)`?
 - `signal(props.x.get())` in a body: remove it, and read the prop.
-- Any local signal inside a `virtual_list` cell holding per-item state: move it to data keyed by id.
+- Any local signal inside a `list` cell holding per-item state: move it to data keyed by id.
 - A pressable without `.role(AccessibilityRole::Button)` and a `.label(..)` when it has no text: use `button()`.
 - `rgb(..)` in app code: use a token.
 - `cargo check --all-targets`, then a `Headless` test of what changed ([rust-testing.md](rust-testing.md)).

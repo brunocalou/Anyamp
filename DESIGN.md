@@ -28,7 +28,8 @@ hierarchy on a lavender-tinted white.
 - **The `ui` layer** (`src/ui/`): `button` (Brand, Primary, Secondary, Ghost, Outline, Danger × Sm/Md/Lg; icon and
   `toggle_button`: outlined off, primary-filled with a filled icon on), `controls` (text field, field, segmented control with one sliding selection, dropdown, switch row, card,
   badge, artwork, empty state, spinner, page header, separator), `slider`, `toast`, `icons`, `motion`, `tokens`.
-  Pages compose these and never style controls themselves.
+  Pages compose these and never style controls themselves. `dialog` asks before anything is deleted, in the
+  platform's own alert (NSH's `AlertDialog`): Escape cancels, and Return never deletes.
 - **Winamp skins** dress the Winamp player only (main window and playlist editor). Every other surface keeps the
   app's design.
 
@@ -61,7 +62,7 @@ marquee, visualizer, spinner) do not start, the shader effects pause, and press 
 | Toggle buttons (Liked songs) | On / off | Outline ↔ primary fill and border fade, `FAST`; outline icon swaps to its filled glyph |
 | Play button | Play ↔ pause | Glyph swap: shrinks to 0.6 and springs back (response 260 ms, damping 0.6) |
 | Player bar | Appears | Rises 16 pt, `SLOW` |
-| Sliders (seek, volume) | Drag | Thumb follows the pointer natively (pan values), 1:1; track thickens on hover |
+| Sliders (seek, volume) | Drag, keys | NSH's `Slider`: the thumb follows the pointer in the same frame, 1:1; it fades in on hover, keyboard focus (with a ring) and while dragged, `FAST` |
 | Track lists | List opens | First 12 rows rise 6 pt in a 40 ms wave |
 | Track rows | Hover / current | Wash `INSTANT`; play overlay fades in; current row shows bouncing bars |
 | Track menu | Opens / closes | Grows from 0.96, slides 4 pt; leaves faster without overshoot |
