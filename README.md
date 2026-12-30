@@ -18,7 +18,8 @@ scripts/release.sh           # build macOS, Windows and Linux, sign and publish 
 
 Anyamp builds with NSH 0.12.0 from crates.io, and the `nsh` CLI must be the same release (`nsh --version` shows it;
 `curl -fsSL https://nsh.dev/install.sh | NSH_VERSION=v0.12.0 sh` installs it). Upgrade the CLI and the `nsh-*` crates in
-`Cargo.toml` together. NSH's runners take
+`Cargo.toml` together. The web target also needs the `wasm-bindgen` CLI at `Cargo.lock`'s version
+(`cargo install wasm-bindgen-cli --version 0.2.131 --locked`). NSH's runners take
 exactly the platform-crate features `Cargo.toml` turns on (`svg`, `updater`, `net`, `media`, ...), so a runtime
 feature the app needs is listed there.
 

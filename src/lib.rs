@@ -77,6 +77,7 @@ pub fn App() -> impl IntoElement {
             .child(shell::localized())
             .child(player::host())
             .child(plugins::webapp::host())
+            .child(ui::dialog::host())
             .child(ui::toast::host())
     })
 }
