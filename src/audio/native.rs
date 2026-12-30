@@ -646,7 +646,6 @@ impl Dsp {
                 let g = dsp::speed_gain(self.speed);
                 l *= self.pre * g;
                 r *= self.pre * g;
-                r *= self.pre;
                 for f in self.filters.iter_mut() {
                     l = f.process(0, l);
                     r = f.process(1, r);
@@ -711,6 +710,22 @@ mod tests {
         let mut queue: VecDeque<f32> = vec![0.0; 48_000 * 2].into();
         file.slip(&mut queue);
         assert_eq!(queue.len(), 48_000 * 2, "a file never slips");
+    }
+
+    /// The preamp turns both channels by its gain, once.
+    #[test]
+    fn the_preamp_keeps_the_channels_even() {
+        for db in [-6.0, 0.0, 6.0] {
+            let mut params = dsp::Params { volume: 1.0, ..Default::default() };
+            params.eq.preamp = db;
+            let shared = shared(false, params);
+            shared.queue.lock().unwrap().extend([0.1_f32; 4_000]);
+            let mut out = [0.0_f32; 2_000];
+            Dsp::new(48_000.0, 48_000.0, 48_000).fill(&shared, &mut out, 2, |s| s);
+            let (l, r) = (out[1_998], out[1_999]);
+            assert_eq!(l, r, "{db} dB");
+            assert!((l - 0.1 * dsp::gain(db)).abs() < 1e-3, "{db} dB: {l}");
+        }
     }
 
     /// Decodes and plays a file on this machine's output device (quietly),
